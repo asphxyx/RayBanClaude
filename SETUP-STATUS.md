@@ -16,7 +16,7 @@ yours (MY-STEPS.md).
 
 - **Audit of the fork: clean.** Nothing malicious found. No prebuilt binary or installer from it was
   downloaded or run; the installer and its release workflow were removed.
-- **iOS build: green on the first attempt** after the changes (run 47756284291, commit 488b812),
+- **iOS build: green** on the latest app code (run 47761336605, commit f192b0c, first attempt),
   artifact `RayBanClaude-ipa`. All third-party Actions are pinned to commit SHAs.
 - **Server tests: 77 pass**, typecheck clean, on Windows, macOS and Linux in CI.
 - **Phone actions are off by default** except timer, alarm, cancel timer and save photo
