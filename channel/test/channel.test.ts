@@ -53,6 +53,8 @@ const ENABLED_ACTIONS = ['timer', 'alarm', 'cancel_timer', 'call', 'message', 'r
 writeFileSync(configFile, JSON.stringify({ ...baseConfig, phoneActions: ENABLED_ACTIONS }))
 const testEnv = {
   ...process.env, HOME: home, USERPROFILE: home, RAYBANCLAUDE_PORT: String(TEST_PORT), RAYBANCLAUDE_NO_BROWSER: '1', RAYBANCLAUDE_CONFIG: configFile,
+  // Loopback only: a listener on the Tailscale address at the test port would raise the Windows firewall popup
+  RAYBANCLAUDE_LOOPBACK_ONLY: '1',
 }
 const received: RpcMessage[] = []
 const state = { rpcId: 0, buffer: '', token: '' }
@@ -405,15 +407,15 @@ describe('Nothing is kept unless the user says "save that"', () => {
 
 describe('Pairing', () => {
   test('the pairing link points to the Tailscale name – or says clearly that Tailscale is missing', async () => {
-    const local = (await (await fetch(`${BASE}/api/local`)).json()) as { tailscale: string | null; tailscaleName: string | null; listening: string[] }
+    const local = (await (await fetch(`${BASE}/api/local`)).json()) as { tailscale: string | null; tailscaleName: string | null; listening: string[]; warning: string | null }
     const res = await fetch(`${BASE}/api/pair-link`)
-    expect(local.listening).toContain('127.0.0.1')
-    expect(local.listening).not.toContain('0.0.0.0')
+    // The test server runs loopback-only and has to say so on the dashboard
+    expect(local.listening).toEqual(['127.0.0.1'])
+    expect(local.warning).toContain('the phone cannot connect')
     if (!local.tailscale) {
       expect(res.status).toBe(HTTP_SERVICE_UNAVAILABLE)
       return
     }
-    expect(local.listening).toEqual(['127.0.0.1', local.tailscale])
     const link = new URL(((await res.json()) as { link: string }).link)
     expect(link.protocol).toBe('raybanclaude:')
     expect(link.searchParams.get('host')).toBe(local.tailscaleName ?? local.tailscale)

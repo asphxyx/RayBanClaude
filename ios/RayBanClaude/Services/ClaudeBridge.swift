@@ -77,7 +77,9 @@ final class ClaudeBridge: NSObject, ObservableObject {
     private var activeHost = ""
     /// Addresses of the current round not yet tried
     private var hostQueue: [String] = []
-    /// Does the iPhone currently have Wi-Fi (or a cable)? Without Wi-Fi the PC at home is only reachable via Tailscale.
+    /// Addresses of the current round that did not answer, with the reason – shown when the whole round failed
+    private var attemptFailures: [AddressFailure] = []
+    /// Does the iPhone currently have Wi-Fi (or a cable)?
     private var onLocalNetwork = true
     private var networkReachable = true
     private let pathMonitor = NWPathMonitor()
@@ -97,12 +99,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
     /// Settings with the address currently in use
     private var activeConfig: ClaudeConfig { config.using(host: activeHost) }
 
-    /// Order of addresses: at home Wi-Fi first, then Tailscale; on mobile data only Tailscale.
+    /// Order of addresses: the PC address (Tailscale name) first, then the second address (Tailscale IP).
+    /// Both go through Tailscale, so the order is the same on Wi-Fi and on mobile data.
     private var candidateHosts: [String] {
-        let lan = config.gatewayHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let remote = config.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard config.hasRemoteHost else { return [lan] }
-        return onLocalNetwork ? [lan, remote] : [remote]
+        let first = config.gatewayHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let second = config.remoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return config.hasRemoteHost ? [first, second] : [first]
     }
 
     /// Network changed (Wi-Fi ↔ mobile data, Tailscale on): retry a connection that was given up.
@@ -159,7 +161,10 @@ final class ClaudeBridge: NSObject, ObservableObject {
 
     private func openWebSocket() {
         // New round: all addresses in the current order
-        if hostQueue.isEmpty { hostQueue = candidateHosts }
+        if hostQueue.isEmpty {
+            hostQueue = candidateHosts
+            attemptFailures.removeAll()
+        }
         activeHost = hostQueue.removeFirst()
         guard let wsURL = activeConfig.wsURL else {
             state = .failed("PC address missing – scan the QR code in the dashboard")
@@ -212,7 +217,7 @@ final class ClaudeBridge: NSObject, ObservableObject {
                     self.receive(on: task)
                 case .failure(let error):
                     print("[Connection] Receive ended: \(error.localizedDescription)")
-                    self.connectionLost()
+                    self.connectionLost(reason: error.localizedDescription)
                 }
             }
         }
@@ -304,22 +309,26 @@ final class ClaudeBridge: NSObject, ObservableObject {
 
     // MARK: - Reconnecting
 
-    private func connectionLost() {
+    private func connectionLost(reason: String? = nil) {
         let wasConnecting = state == .connecting
+        if wasConnecting {
+            attemptFailures.append(AddressFailure(host: activeHost, reason: reason ?? "the connection was closed"))
+        }
         closeSocket()
         if let authFailure {
             state = .failed(authFailure)
             return
         }
         guard state != .disconnected else { return }
-        // PC not reachable at this address → immediately try the next one (e.g. Tailscale)
+        // PC not reachable at this address → immediately try the next one (the Tailscale IP)
         if wasConnecting, !hostQueue.isEmpty, !isManualDisconnect {
             openWebSocket()
             return
         }
         hostQueue.removeAll()
         isRemote = false
-        state = .failed(wasConnecting ? unreachableMessage : "Connection to the PC lost")
+        // Say which address failed and why – "not reachable" alone hides causes like a blocked insecure connection
+        state = .failed(wasConnecting ? ([unreachableMessage] + attemptFailures.map(\.summary)).joined(separator: "\n") : "Connection to the PC lost")
         onDisconnected?()
         scheduleReconnect()
     }
@@ -483,14 +492,36 @@ final class ClaudeBridge: NSObject, ObservableObject {
         activeConfig.fileURL(path).map(authorizedRequest)
     }
 
+    /// Result of `checkAuthorized()`: the address that answered, and the ones tried before it that did not.
+    struct CheckResult {
+        let host: String
+        let failures: [AddressFailure]
+    }
+
     /// Checks reachability AND token (the public /health endpoint alone is not enough for that).
-    func checkAuthorized() async throws {
-        guard let url = activeConfig.authCheckURL else { throw BridgeError.notConfigured }
-        var request = authorizedRequest(url)
-        request.timeoutInterval = 8
-        let (_, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw BridgeError.http(status) }
+    /// Tries the PC address first and falls back to the second address, like the WebSocket does.
+    /// Throws `BridgeError.addressesFailed` naming every address that failed and why.
+    func checkAuthorized() async throws -> CheckResult {
+        var failures: [AddressFailure] = []
+        for host in candidateHosts {
+            guard !host.isEmpty, let url = config.using(host: host).authCheckURL else { continue }
+            var request = authorizedRequest(url)
+            request.timeoutInterval = 8
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200 { return CheckResult(host: host, failures: failures) }
+                // The PC answered at this address but refused (token, lockout …) – another address would say the same
+                failures.append(AddressFailure(host: host, reason: BridgeError.http(status).localizedDescription))
+                throw BridgeError.addressesFailed(failures)
+            } catch let error as BridgeError {
+                throw error
+            } catch {
+                failures.append(AddressFailure(host: host, reason: error.localizedDescription))
+            }
+        }
+        guard !failures.isEmpty else { throw BridgeError.notConfigured }
+        throw BridgeError.addressesFailed(failures)
     }
 }
 
@@ -523,10 +554,20 @@ extension ClaudeBridge: URLSessionWebSocketDelegate {
     }
 }
 
+/// One address of the PC that did not work, and why
+struct AddressFailure: Equatable {
+    let host: String
+    let reason: String
+
+    var summary: String { "\(host): \(reason)" }
+}
+
 enum BridgeError: LocalizedError {
     case notConnected
     case notConfigured
     case http(Int)
+    /// Every address that was tried, each with its reason
+    case addressesFailed([AddressFailure])
 
     var errorDescription: String? {
         switch self {
@@ -536,6 +577,7 @@ enum BridgeError: LocalizedError {
         case .http(429): return "Too many failed attempts – wait 15 minutes"
         case .http(503): return "Claude is currently overloaded – try again in a moment"
         case .http(let code): return "PC responded with error \(code)"
+        case .addressesFailed(let failures): return failures.map(\.summary).joined(separator: "\n")
         }
     }
 }

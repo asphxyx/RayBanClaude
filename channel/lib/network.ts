@@ -3,7 +3,7 @@
  */
 
 import { networkInterfaces } from 'os'
-import { HTTP_DEFAULT_PORT, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_NAME_TTL_MS } from './constants.ts'
+import { HTTP_DEFAULT_PORT, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_NAME_MISS_TTL_MS, TAILSCALE_NAME_TTL_MS } from './constants.ts'
 import {
   CGNAT_100, HOSTNAME, LAN_10, LAN_172, LAN_192, LINK_LOCAL, PORT_SUFFIX, TAILSCALE_IFACE, TRAILING_DOT, VIRTUAL_IFACE, WIFI_IFACE,
 } from './patterns.ts'
@@ -73,10 +73,25 @@ function askTailscale(command: string): string | undefined {
  * name, so the same pairing works at home and away and survives address changes.
  */
 export function findTailscaleName(): string | undefined {
-  if (nameCache.at && Date.now() - nameCache.at < TAILSCALE_NAME_TTL_MS) return nameCache.value
+  const ttl = nameCache.value ? TAILSCALE_NAME_TTL_MS : TAILSCALE_NAME_MISS_TTL_MS
+  if (nameCache.at && Date.now() - nameCache.at < ttl) return nameCache.value
   nameCache.value = TAILSCALE_COMMANDS.map(askTailscale).find(Boolean)
   nameCache.at = Date.now()
   return nameCache.value
+}
+
+export const NO_TAILSCALE_WARNING = 'Tailscale is not running on this PC – the phone cannot connect. '
+  + 'Start Tailscale and sign in. The server keeps checking and starts listening on it within seconds; no restart needed.'
+
+/**
+ * Why the phone cannot reach this PC right now, or undefined when it can: Tailscale has no
+ * address yet, or it has one but the server could not open its port there.
+ */
+export function phoneWarning(tailscaleIp: string | undefined, listening: readonly string[], port: number): string | undefined {
+  if (!tailscaleIp) return NO_TAILSCALE_WARNING
+  if (listening.includes(tailscaleIp)) return undefined
+  return `Tailscale is up (${tailscaleIp}) but port ${port} could not be opened on it – the phone cannot connect. `
+    + 'Is RayBan Claude already running in another Claude session?'
 }
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])

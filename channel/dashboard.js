@@ -3,7 +3,7 @@
 
 const REFRESH_MS = 3000
 const COPY_FEEDBACK_MS = 1800
-const state = { token: '', port: 0, host: '', tailscale: '' }
+const state = { token: '', port: 0, host: '', tailscale: '', pairingKey: null }
 
 const $ = id => document.getElementById(id)
 
@@ -38,7 +38,7 @@ function renderPairing() {
   if (!state.host) {
     $('qr').hidden = true
     setStatus($('qr-hint'), 'No QR code: Tailscale is not running on this PC.', 'bad')
-    setStatus(hint, 'Start Tailscale, sign in and reload this page.', 'bad')
+    setStatus(hint, 'Start Tailscale and sign in. The QR code appears here by itself within seconds.', 'bad')
     return
   }
   const img = $('qr')
@@ -46,6 +46,21 @@ function renderPairing() {
   img.onload = () => setStatus($('qr-hint'), 'Scan with the iPhone camera')
   img.onerror = () => setStatus($('qr-hint'), 'Could not generate QR code', 'bad')
   setStatus(hint, '🌍 Pairing via Tailscale (' + state.host + ') – works at home and away.', 'ok')
+}
+
+/** Redraws the pairing card only when the address or token changed, so the QR code appears as soon as Tailscale is up. */
+function syncPairing() {
+  const key = [state.host, state.port, state.token].join('|')
+  if (key === state.pairingKey) return
+  state.pairingKey = key
+  renderPairing()
+}
+
+/** Loud banner while the phone cannot reach this PC (Tailscale down, or its port could not be opened). */
+function renderWarning(local) {
+  const banner = $('warning')
+  banner.hidden = !local.warning
+  banner.textContent = local.warning ? '⚠️ ' + local.warning : ''
 }
 
 function badge(id, kind, text) {
@@ -107,7 +122,11 @@ async function loadLocal() {
 async function refresh() {
   try {
     const local = await loadLocal()
-    if (local) renderSafety(local)
+    if (local) {
+      syncPairing()
+      renderWarning(local)
+      renderSafety(local)
+    }
     renderBadges(await api('/api/status'))
     renderActivity((await api('/api/activity')).activity || [])
   } catch (e) {
@@ -122,7 +141,8 @@ async function init() {
     return
   }
   $('version').textContent = 'v' + local.version
-  renderPairing()
+  syncPairing()
+  renderWarning(local)
   renderSafety(local)
 
   $('btn-reveal').addEventListener('click', ev => {

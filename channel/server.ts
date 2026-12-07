@@ -36,7 +36,7 @@ import * as RX from './lib/patterns.ts'
 import { loadConfig } from './lib/config.ts'
 import type { WatchConfig } from './lib/config.ts'
 import { writeGrant } from './lib/grants.ts'
-import { findTailscaleBindIp, findTailscaleName, isLocalRequest } from './lib/network.ts'
+import { findTailscaleBindIp, findTailscaleName, isLocalRequest, phoneWarning } from './lib/network.ts'
 import { addFact, cleanMemoryItems, forgetFact, MEMORY_TOOLS, memoryBlock, memoryKey } from './lib/memory.ts'
 import { ENV_FILE, INBOX_DIR, OUTBOX_DIR, STATE_DIR, TOKEN_FILE } from './lib/paths.ts'
 import {
@@ -51,6 +51,9 @@ const PLATFORM = platform()
 const IS_WINDOWS = PLATFORM === 'win32'
 const ENABLED = '1'
 const PORT_KEY = 'RAYBANCLAUDE_PORT'
+/** Tests set this: listen on this PC only, so no listener opens on the Tailscale interface (and no Windows firewall popup appears). */
+const LOOPBACK_ONLY = process.env.RAYBANCLAUDE_LOOPBACK_ONLY === ENABLED
+const LOOPBACK_ONLY_WARNING = 'Test mode (RAYBANCLAUDE_LOOPBACK_ONLY): listening on this PC only – the phone cannot connect.'
 
 /** Attachments Claude may send to the app (protection against file exfiltration). */
 const ATTACH_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.heic', '.pdf', '.txt', '.md', '.mp3', '.m4a', '.mp4'])
@@ -958,7 +961,7 @@ function tailnet(): Tailnet | undefined {
   return { host: name ?? ip, ip, name }
 }
 
-const NO_TAILSCALE = 'Tailscale is not running on this PC. Start Tailscale, sign in, then reload this page.'
+const NO_TAILSCALE = 'Tailscale is not running on this PC. Start Tailscale and sign in; the QR code appears by itself.'
 
 function pairingUrl(): string {
   const net = tailnet()
@@ -1065,6 +1068,7 @@ function handleLocalInfo(): Response {
     tailscale: net?.ip ?? null,
     tailscaleName: net?.name ?? null,
     listening: [...listeners.keys()],
+    warning: currentWarning() ?? null,
     allowedFolders: config.allowedFolders,
     saveFolder: config.saveFolder,
     watch: watchWire(config.watch),
@@ -1252,9 +1256,33 @@ function startListener(hostname: string): void {
   }
 }
 
+/** Why the phone cannot connect right now (shown on the dashboard), or undefined when it can. */
+function currentWarning(): string | undefined {
+  if (LOOPBACK_ONLY) return LOOPBACK_ONLY_WARNING
+  return phoneWarning(findTailscaleBindIp(), [...listeners.keys()], PORT)
+}
+
+const WARNING_RULE = '!'.repeat(C.MAX_LOG_PREVIEW_CHARS)
+/** Last warning that was reported, so it is printed when it starts and when it ends – not on every poll */
+const reported = { warning: undefined as string | undefined }
+
+function reportWarning(): void {
+  const warning = currentWarning()
+  if (warning === reported.warning) return
+  reported.warning = warning
+  if (!warning) {
+    log(`✅ The phone can connect now: listening on ${[...listeners.keys()].join(', ')} (port ${PORT})`)
+    logActivity({ direction: 'out', source: 'server', text: '✅ Tailscale is up – the phone can connect now' })
+    return
+  }
+  [WARNING_RULE, `⚠️  WARNING: ${warning}`, WARNING_RULE].forEach(log)
+  logActivity({ direction: 'out', source: 'server', text: `⚠️ ${warning}` })
+}
+
 /** Follow Tailscale: start listening when it comes up, stop when it goes away or changes address. */
 function syncListeners(): void {
-  const wanted = new Set([C.LOOPBACK_HOST, findTailscaleBindIp()].filter((host): host is string => !!host))
+  const tailscaleIp = LOOPBACK_ONLY ? undefined : findTailscaleBindIp()
+  const wanted = new Set([C.LOOPBACK_HOST, tailscaleIp].filter((host): host is string => !!host))
   listeners.forEach((server, host) => {
     if (wanted.has(host)) return
     void server.stop(true)
@@ -1264,6 +1292,7 @@ function syncListeners(): void {
   wanted.forEach(host => {
     if (!listeners.has(host)) startListener(host)
   })
+  reportWarning()
 }
 
 function shutdown(reason: string): void {
@@ -1291,7 +1320,7 @@ if (listeners.has(C.LOOPBACK_HOST)) {
   const net = tailnet()
   log(`🚀 RayBan Claude Channel ${C.VERSION} running on port ${PORT}`)
   log(`   Dashboard:  http://localhost:${PORT}   (QR code for pairing)`)
-  log(`   Phone:      ${net ? `${net.host}:${PORT} (Tailscale)` : 'Tailscale is not running – the phone cannot connect yet'}`)
+  log(`   Phone:      ${net ? `${net.host}:${PORT} (Tailscale)` : 'cannot connect yet – see the warning above'}`)
   log(`   Token:      ${maskedToken()}  (rotate with rotate-token.cmd)`)
   log(`   Folders:    ${START_CONFIG.allowedFolders.join(' ; ')}`)
   openDashboard()

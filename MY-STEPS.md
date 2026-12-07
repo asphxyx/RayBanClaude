@@ -99,6 +99,12 @@ This is step 4 below. It only succeeds after 2b and 2c once the deadline has pas
 5. Open the finished run → **Artifacts** → download `RayBanClaude-ipa` → unzip. You get
    `RayBanClaude.ipa`.
 
+**Installed an older build?** Builds before 13 pair but cannot connect ("... App Transport
+Security policy requires the use of a secure connection"). Download the newest green run from
+https://github.com/asphxyx/RayBanClaude/actions/workflows/ios-build.yml and install it over the old
+one with Sideloadly exactly as in step 5 (same Apple ID, same bundle ID). Pairing and settings
+stay. Check in the app: Settings → About shows **build 13** or higher.
+
 Building locally instead? The template is `ios/Secrets.xcconfig.example`.
 If you skip step 2 for now, the build still works with app ID 0 in Developer Mode.
 
@@ -136,19 +142,25 @@ The menu names in 5 may differ slightly by Sideloadly version; I could not check
 
 1. Open the folder `%USERPROFILE%\Projects\RayBanClaude`.
 2. Double-click `firewall-status.cmd`. It lists every inbound rule that touches `bun.exe` or port
-   18790. No administrator needed. On 2026-12-07 it showed two **Block** rules named `bun.exe`:
-   Windows made them when the "Windows Security" popup for Bun was cancelled. While they exist
-   the phone cannot connect, because a Block rule beats an Allow rule.
-3. Right-click `firewall.cmd` → **Run as administrator**. It:
+   18790 and ends with a one-line **Verdict**. No administrator needed. (An earlier version said
+   "No inbound firewall rule" when run without administrator even though the rule existed; that
+   is fixed.) A **Block** rule named `bun.exe` means Windows made it from its "Windows Security"
+   popup. While it exists the phone cannot connect, because a Block rule beats an Allow rule.
+3. Right-click `firewall.cmd` → **Run as administrator**. Run it once more now even if you ran
+   it before, so the new `bun.exe` rule gets added. It:
    - removes every inbound rule Windows created for `bun.exe` (Block and Allow) and lists them,
-   - adds the one rule: TCP port 18790, Tailscale adapter only, from Tailscale addresses only.
-4. Run `firewall-status.cmd` again. You should see exactly one rule,
-   `RayBanClaude (Tailscale only)`, marked `[Allow]`.
+   - adds our rule: TCP port 18790, Tailscale adapter only, from Tailscale addresses only,
+   - adds the same rule again for `bun.exe` itself. Windows shows its popup only for a program it
+     has no rule for, so this should keep the popup from ever appearing.
+4. Run `firewall-status.cmd` again. You should see only rules whose names start with
+   `RayBanClaude (Tailscale only)`, all `[Allow]`, and `Verdict: OK`.
 
-If the "Windows Security" popup for Bun appears again, click **Cancel**, then repeat 3.
+If the "Windows Security" popup for Bun appears anyway: whichever button you click, Windows adds
+its own `bun.exe` rules (**Cancel** adds Block rules, which cut the phone off). So afterwards
+repeat 3; it clears them.
 
 Undo: open an administrator terminal in that folder and run `firewall.cmd remove`. It removes only
-our own rule and touches nothing else.
+our own rules and touches nothing else.
 
 ## 8. Tell me which project folders voice work may touch
 
@@ -166,13 +178,21 @@ Until you do, only the RayBanClaude folder is allowed.
 ## 9. Start and pair
 
 1. Double-click `start-glasses.cmd`. Leave the window open.
+   If Tailscale is not up yet, the window prints a `WARNING` block and the dashboard shows a red
+   banner. Start Tailscale and sign in; within about 5 seconds the banner goes away and the QR
+   code appears. No restart needed.
 2. Claude Code asks whether to load the development channel. Choose **yes**.
-3. The dashboard opens at http://localhost:18790 with a QR code.
+3. The dashboard opens at http://localhost:18790 with a QR code. Under **Safety settings**,
+   "Listening on" must show two addresses: `127.0.0.1` and the Tailscale one (`100.x.y.z`).
 4. Before using the phone, check the real Claude answers: open a second terminal in the
    `channel` folder and run `bun test/fake-phone.ts`. You should see two replies, the first one
    describing a red circle.
 5. iPhone: open the camera, scan the QR code, open it in RayBan Claude.
-6. In the app: Settings → **Connect glasses via Meta AI** → allow in the Meta AI app.
+6. In the app: Settings → **Test connection**. Expect "OK – <address> answered, token valid".
+   The app tries the PC address (the `…ts.net` name) first and then the second address (the
+   Tailscale IP). If something fails, the line names each address and the reason; send me that
+   text.
+7. In the app: Settings → **Connect glasses via Meta AI** → allow in the Meta AI app.
 
 ## 10. Five-minute test
 

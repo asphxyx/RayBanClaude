@@ -20,9 +20,11 @@ export const HTTP_DEFAULT_PORT = 80
 /** The server only ever binds to this PC and to the Tailscale interface – never to the LAN or 0.0.0.0. */
 export const LOOPBACK_HOST = '127.0.0.1'
 /** How often the server checks whether Tailscale came up, went away or changed its address */
-export const TAILSCALE_POLL_MS = 30_000
+export const TAILSCALE_POLL_MS = 5000
 export const TAILSCALE_CLI_TIMEOUT_MS = 4000
 export const TAILSCALE_NAME_TTL_MS = 60_000
+/** A missing name is asked for again soon – Tailscale may just have come up */
+export const TAILSCALE_NAME_MISS_TTL_MS = 5000
 
 // ── Limits ─────────────────────────────────────────────────────────────
 export const MAX_TEXT_CHARS = 8000            // user message

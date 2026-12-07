@@ -58,6 +58,8 @@ select, .input { font: inherit; color: var(--text); background: var(--bg); borde
 .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; min-height: 1em; }
 .hint.ok { color: var(--ok); }
 .hint.bad { color: var(--bad); }
+.alert { margin: 12px 0; padding: 14px 18px; border: 2px solid var(--bad); border-radius: 2px; background: var(--card); color: var(--bad); font-weight: 700; font-size: 15px; }
+.alert[hidden] { display: none; }
 code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; word-break: break-all; }
 .cmd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cmd code { flex: 1; padding: 8px 10px; }

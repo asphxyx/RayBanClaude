@@ -29,8 +29,12 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ iPhone app (ios/) ──WebSocket + 
 - One port: **TCP 18790** (`RAYBANCLAUDE_PORT` overrides it). HTTP and WebSocket share it.
 - The server binds to **127.0.0.1 and the PC's Tailscale address only** — not to the LAN, not to
   `0.0.0.0`. No port forwarding, no public tunnel.
-- `firewall.cmd` adds the one inbound rule: TCP 18790, interface "Tailscale", remote addresses
-  100.64.0.0/10 (Tailscale's range).
+  If Tailscale is not up at start, the server warns (window and dashboard), checks every 5 seconds
+  and starts listening on the Tailscale address as soon as it appears.
+- `firewall.cmd` adds the inbound rule: TCP 18790, interface "Tailscale", remote addresses
+  100.64.0.0/10 (Tailscale's range) - once for the port and once for `bun.exe`.
+- The app uses plain http/ws inside the Tailscale tunnel (WireGuard encrypts it). iOS allows that
+  only through the App Transport Security exceptions in `Info.plist`: `ts.net` and `100.64.0.0/10`.
 - The pairing QR carries the PC's Tailscale name (MagicDNS) and the token, so the same pairing works
   at home and away. The app retries forever with backoff, restarts the connection on a network
   change, and says "PC unreachable" once per outage.

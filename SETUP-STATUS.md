@@ -18,7 +18,7 @@ yours (MY-STEPS.md).
   downloaded or run; the installer and its release workflow were removed.
 - **iOS build: green** on the latest app code (run 47761336605, commit f192b0c, first attempt),
   artifact `RayBanClaude-ipa`. All third-party Actions are pinned to commit SHAs.
-- **Server tests: 77 pass**, typecheck clean, on Windows, macOS and Linux in CI.
+- **Server tests: 80 pass**, typecheck clean, on Windows, macOS and Linux in CI.
 - **Phone actions are off by default** except timer, alarm, cancel timer and save photo
   (`phoneActions` in `glasses.config.json`). Tested on the PC side: a switched-off action is
   refused, the explanation is sent to the phone to be spoken, and nothing else reaches the phone.
@@ -30,10 +30,13 @@ yours (MY-STEPS.md).
   refused in the hook's own tests.
 - **Server binds only to 127.0.0.1 and the Tailscale address** (`100.x.y.z`), seen in its log.
 - Tailscale is installed and signed in on the PC (`<your-pc>.<tailnet>.ts.net`).
-- **`firewall.cmd status` works** (no administrator needed). On 2026-12-07 it found two inbound
-  **Block** rules for `bun.exe` (TCP and UDP, Private and Public profiles) that Windows created
-  from the cancelled "Windows Security" popup. They block the phone until `firewall.cmd` is run
-  as administrator, which removes them.
+- **`firewall.cmd status` works without administrator** (re-checked 2026-12-07 after a fix: it
+  now reads the rules through the firewall's COM interface; the cmdlets it used before fail with
+  "Access is denied" when not elevated, and that was reported as "No inbound firewall rule").
+  It listed `RayBanClaude (Tailscale only)` and ended with `Verdict: OK`.
+- **Tailscale warning on the PC side:** with Tailscale missing the server reports a warning in
+  `/api/local` (dashboard banner) and checks again every 5 seconds; covered by the tests. Not
+  tried by actually switching Tailscale off on this PC.
 - `never-sleep.cmd on / off / status` round trip works. The PC was already set to never sleep on AC.
 
 ## Not tested
@@ -42,7 +45,13 @@ yours (MY-STEPS.md).
   whether to load the development channel), so the real Claude answering the fake phone is step 9
   of MY-STEPS.md. Its parts were tested separately.
 - `firewall.cmd` add and remove: need an administrator window, which this session did not have.
-  Only `status` and the "needs administrator" refusal were run.
+  Only `status` and the "needs administrator" refusal were run. So the new `bun.exe` rule, and
+  whether it really keeps the "Windows Security" popup away, is unproven.
+- **The connection fix on a real iPhone (build 13).** The first install paired but could not
+  connect: App Transport Security blocked plain http/ws to the `…ts.net` name. The fix follows
+  Apple's documentation (exceptions for `ts.net` and `100.64.0.0/10`) and compiles, but only the
+  phone can show that it connects. Apple documents IP-range exceptions only with an IPv6
+  example, so the `100.64.0.0/10` entry (the fallback address) is the least certain part.
 - The app-side guard for switched-off phone actions (compile-checked only).
 - Everything on the phone beyond "it compiles": glasses session, audio routing, announcements
   such as "PC unreachable", reconnect after a network change, Sideloadly install.

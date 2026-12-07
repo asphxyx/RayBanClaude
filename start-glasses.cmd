@@ -39,6 +39,10 @@ echo   RayBan Claude - dashboard and pairing QR code: http://localhost:18790
 echo   Claude Code asks once whether to load the development channel: choose yes.
 echo.
 
+rem Loud warning if Tailscale is not up yet. The server keeps checking every few seconds and
+rem starts listening on the Tailscale address as soon as it appears - no restart needed.
+bun channel\preflight.ts
+
 rem Never --dangerously-skip-permissions: anything not listed here is read back on the glasses
 rem and needs your spoken "confirm".
 claude --dangerously-load-development-channels server:raybanclaude ^

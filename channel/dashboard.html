@@ -21,6 +21,8 @@
     </div>
   </header>
 
+  <p class="alert" id="warning" role="alert" hidden></p>
+
   <section class="card pair">
     <h2>Pair your phone</h2>
     <div class="pair-grid">
@@ -80,7 +82,7 @@
   <section class="card help">
     <h2>Help</h2>
     <ul>
-      <li><b>No QR code?</b> Tailscale is not running on this PC. Start it, sign in, reload this page.</li>
+      <li><b>No QR code?</b> Tailscale is not running on this PC. Start it and sign in – the server notices within seconds and the QR code appears by itself.</li>
       <li><b>App says “PC unreachable”?</b> Tailscale must be on (same account) on the iPhone too, and this PC must be awake with <code>start-glasses.cmd</code> running.</li>
       <li><b>“Unauthorized”?</b> Scan the QR code again – the token has to match.</li>
       <li><b>No answer from Claude?</b> Claude Code has to be running via <code>start-glasses.cmd</code>; check <code>/mcp</code> in Claude.</li>

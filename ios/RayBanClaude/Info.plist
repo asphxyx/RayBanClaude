@@ -83,10 +83,36 @@
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<!--
+			The app talks plain http:// and ws:// to one place only: your own PC, through Tailscale.
+			Tailscale (WireGuard) already encrypts everything inside the tunnel end to end, so plain
+			HTTP inside it is acceptable. Everything else stays under the normal ATS rules.
+
+			No NSAllowsArbitraryLoads: iOS ignores it anyway as soon as NSAllowsLocalNetworking is
+			present, and "local" does not cover a *.ts.net name. That combination is what blocked
+			the connection ("... requires the use of a secure connection").
+
+			ts.net          the PC's Tailscale MagicDNS name (my-pc.tailnet.ts.net)
+			100.64.0.0/10   the PC's Tailscale IP address (second address). Since iOS 17, ATS
+							blocks plain HTTP to IP addresses unless they are listed here.
+		-->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>ts.net</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>100.64.0.0/10</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
 	<key>MWDAT</key>
 	<dict>

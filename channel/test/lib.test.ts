@@ -13,7 +13,7 @@ import { isAllowedPath, loadConfig } from '../lib/config.ts'
 import { consumeGrant, writeGrant } from '../lib/grants.ts'
 import { decide, VOICE_ON } from '../lib/guard.ts'
 import { addFact, cleanMemoryItems, forgetFact, memoryBlock } from '../lib/memory.ts'
-import { findTailscaleBindIp, findTailscaleIp } from '../lib/network.ts'
+import { findTailscaleBindIp, findTailscaleIp, NO_TAILSCALE_WARNING, phoneWarning } from '../lib/network.ts'
 import { REPO_ROOT } from '../lib/paths.ts'
 import { DEFAULT_PHONE_ACTIONS, disabledExplanation, PHONE_ACTIONS } from '../lib/phone-actions.ts'
 import type { LanIp } from '../lib/network.ts'
@@ -36,6 +36,26 @@ describe('Tailscale detection', () => {
 
   test('without Tailscale there is no on-the-go address', () => {
     expect(findTailscaleIp([lan('192.168.1.20', 'WLAN'), lan('100.200.1.1', 'Tailscale')])).toBeUndefined()
+  })
+})
+
+describe('Warning while the phone cannot connect', () => {
+  const TAILSCALE_IP = '100.88.1.2'
+  const PORT = 18790
+
+  test('no Tailscale address: says so and that no restart is needed', () => {
+    expect(phoneWarning(undefined, ['127.0.0.1'], PORT)).toBe(NO_TAILSCALE_WARNING)
+    expect(NO_TAILSCALE_WARNING).toContain('no restart needed')
+  })
+
+  test('Tailscale is up but its port is not open: names the address and the port', () => {
+    const warning = phoneWarning(TAILSCALE_IP, ['127.0.0.1'], PORT)
+    expect(warning).toContain(TAILSCALE_IP)
+    expect(warning).toContain(String(PORT))
+  })
+
+  test('listening on the Tailscale address: no warning', () => {
+    expect(phoneWarning(TAILSCALE_IP, ['127.0.0.1', TAILSCALE_IP], PORT)).toBeUndefined()
   })
 })
 

@@ -104,13 +104,19 @@ struct SettingsView: View {
                 Button {
                     testConnection()
                 } label: {
-                    HStack {
-                        Label("Test connection", systemImage: "bolt.horizontal.circle")
-                        Spacer()
-                        if isTesting {
-                            ProgressView()
-                        } else if let testResult {
-                            Text(testResult.text).font(.caption).foregroundStyle(testResult.ok ? Color.hudOK : Color.hudBad)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("Test connection", systemImage: "bolt.horizontal.circle")
+                            Spacer()
+                            if isTesting { ProgressView() }
+                        }
+                        // Below the label and unlimited in height: one line per address with its reason
+                        if !isTesting, let testResult {
+                            Text(testResult.text)
+                                .font(.caption)
+                                .foregroundStyle(testResult.ok ? Color.hudOK : Color.hudBad)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -320,8 +326,10 @@ struct SettingsView: View {
         testResult = nil
         Task {
             do {
-                try await viewModel.bridge.checkAuthorized()
-                testResult = (true, "OK – token valid")
+                let check = try await viewModel.bridge.checkAuthorized()
+                // A first address that failed is still worth knowing about, even though the second one works
+                let skipped = check.failures.map { "Did not answer – \($0.summary)" }
+                testResult = (true, (["OK – \(check.host) answered, token valid"] + skipped).joined(separator: "\n"))
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch {
                 testResult = (false, error.localizedDescription)
