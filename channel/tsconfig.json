@@ -12,5 +12,5 @@
     "noUncheckedIndexedAccess": false,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["server.ts", "lib/**/*.ts", "test/**/*.ts"]
+  "include": ["server.ts", "guard.ts", "rotate-token.ts", "lib/**/*.ts", "test/**/*.ts"]
 }

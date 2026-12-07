@@ -4,7 +4,7 @@
  * Generated – please update the examples when making changes.
  */
 
-// A KEY=value line from the .env. Matches: "ELEVENLABS_API_KEY=abc → ("ELEVENLABS_API_KEY", "abc")"; rejects: "# Kommentar".
+// A KEY=value line from the .env. Matches: "RAYBANCLAUDE_PORT=18791 → ("RAYBANCLAUDE_PORT", "18791")"; rejects: "# Kommentar".
 // https://regex101.com/?flavor=javascript&regex=%5E%5Cs%2A%28%5BA-Z0-9_%5D%2B%29%5Cs%2A%3D%5Cs%2A%28.%2A%3F%29%5Cs%2A%24&flags=m&testString=ELEVENLABS_API_KEY%3Dabc%0A%23%20Kommentar
 export const ENV_LINE = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/
 
@@ -44,25 +44,9 @@ export const BASE64 = /^[A-Za-z0-9+\/=\r\n]+$/
 // https://regex101.com/?flavor=javascript&regex=%5E%5BA-Za-z0-9._-%5D%7B1%2C100%7D%24&flags=m&testString=tts-1729273000-ab12cd34.mp3%0A..%2Fgeheim.txt%0Aa%20b.mp3
 export const FILE_NAME = /^[A-Za-z0-9._-]{1,100}$/
 
-// ElevenLabs API key: 20–128 characters from letters, digits, _ and -. Matches: "sk_0123456789abcdef01234567"; rejects: "mein key", "zu-kurz".
-// https://regex101.com/?flavor=javascript&regex=%5E%5BA-Za-z0-9_-%5D%7B20%2C128%7D%24&flags=m&testString=sk_0123456789abcdef01234567%0Amein%20key%0Azu-kurz
-export const ELEVENLABS_KEY = /^[A-Za-z0-9_-]{20,128}$/
-
-// ElevenLabs voice ID: 10–40 letters/digits. Matches: "XB0fDUnXU5powFXDhCwa"; rejects: "stimme-1".
-// https://regex101.com/?flavor=javascript&regex=%5E%5BA-Za-z0-9%5D%7B10%2C40%7D%24&flags=m&testString=XB0fDUnXU5powFXDhCwa%0Astimme-1
-export const VOICE_ID = /^[A-Za-z0-9]{10,40}$/
-
 // Phone number with optional +, spaces, parentheses, / and -. Matches: "+49 170 1234567", "(0170) 123-456"; rejects: "abc", "123".
 // https://regex101.com/?flavor=javascript&regex=%5E%5C%2B%3F%5B0-9%20%28%29%2F-%5D%7B5%2C25%7D%24&flags=m&testString=%2B49%20170%201234567%0A%280170%29%20123-456%0Aabc%0A123
 export const PHONE = /^\+?[0-9 ()\/-]{5,25}$/
-
-// Email address or Apple ID. Matches: "max.muster@icloud.com"; rejects: "max@", "max@icloud".
-// https://regex101.com/?flavor=javascript&regex=%5E%5BA-Za-z0-9._%25%2B-%5D%7B1%2C64%7D%40%5BA-Za-z0-9.-%5D%7B1%2C190%7D%5C.%5BA-Za-z%5D%7B2%2C24%7D%24&flags=m&testString=max.muster%40icloud.com%0Amax%40%0Amax%40icloud
-export const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/
-
-// Everything except digits and + (removed from phone numbers). Matches: "+49 (170) 123" → "+49170123"; rejects: "+49170123" (stays unchanged).
-// https://regex101.com/?flavor=javascript&regex=%5B%5E0-9%2B%5D&flags=gm&testString=%22%2B49%0A%2B49170123
-export const NON_PHONE_CHARS = /[^0-9+]/g
 
 // IPv4 address in dotted notation. Matches: "192.168.1.20"; rejects: "192.168.1", "192.168.1.20/24".
 // https://regex101.com/?flavor=javascript&regex=%5E%28%5Cd%7B1%2C3%7D%5C.%29%7B3%7D%5Cd%7B1%2C3%7D%24&flags=m&testString=192.168.1.20%0A192.168.1%0A192.168.1.20%2F24
@@ -71,6 +55,10 @@ export const IPV4 = /^(\d{1,3}\.){3}\d{1,3}$/
 // Hostname made of labels with letters, digits and -. Matches: "mein-pc.local", "desktop"; rejects: "evil.com/x", "a b".
 // https://regex101.com/?flavor=javascript&regex=%5E%5BA-Za-z0-9-%5D%7B1%2C63%7D%28%5C.%5BA-Za-z0-9-%5D%7B1%2C63%7D%29%2A%24&flags=m&testString=mein-pc.local%0Adesktop%0Aevil.com%2Fx%0Aa%20b
 export const HOSTNAME = /^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*$/
+
+// Trailing dot of a fully qualified DNS name (is removed). Matches: "my-pc.tailnet.ts.net." → "my-pc.tailnet.ts.net"; rejects: "my-pc.tailnet.ts.net" (stays unchanged).
+// https://regex101.com/?flavor=javascript&regex=%5C.%24&flags=m&testString=my-pc.tailnet.ts.net.%0Amy-pc.tailnet.ts.net
+export const TRAILING_DOT = /\.$/
 
 // Port at the end of a Host header (is removed). Matches: "localhost:18790" → "localhost"; rejects: "localhost" (stays unchanged).
 // https://regex101.com/?flavor=javascript&regex=%3A%5Cd%2B%24&flags=m&testString=localhost%3A18790%0Alocalhost
@@ -119,3 +107,34 @@ export const ISO_DATE = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 // Wi-Fi adapter (preferred because the phone is usually on Wi-Fi). Matches: "WLAN", "Wi-Fi", "en0"; rejects: "Ethernet 2".
 // https://regex101.com/?flavor=javascript&regex=wi-%3Ffi%7Cwlan%7Cwireless%7Cen0&flags=im&testString=WLAN%0AWi-Fi%0Aen0%0AEthernet%202
 export const WIFI_IFACE = /wi-?fi|wlan|wireless|en0/i
+
+// Everything except letters (removed before a spoken answer is compared with the confirm word). Matches: "Confirm." → "Confirm"; rejects: "confirm" (stays unchanged).
+// https://regex101.com/?flavor=javascript&regex=%5B%5E%5Cp%7BL%7D%5D&flags=gum&testString=Confirm.%0Aconfirm
+export const NON_LETTERS = /[^\p{L}]/gu
+
+// Characters of an ISO timestamp that are not allowed in Windows file names (replaced by "-"). Matches: "10:15:30.000" → "10-15-30-000"; rejects: "2026-12-07" (stays unchanged).
+// https://regex101.com/?flavor=javascript&regex=%5B%3A.%5D&flags=gm&testString=2026-12-07T10%3A15%3A30.000Z
+export const FILE_STAMP_DISALLOWED = /[:.]/g
+
+// ── Voice safety gate (guard.ts): shell commands that must be read back and confirmed ──
+// Best effort: these catch the common spellings, not every way to phrase a command.
+
+// Shell command that deletes files or data. Matches: "rm -rf build", "Remove-Item x", "git clean -fd"; rejects: "git status", "npm run format".
+// https://regex101.com/?flavor=javascript&regex=%28%5E%7C%5B%5Cs%3B%26%7C%28%5D%29%28rm%7Crmdir%7Crd%7Cdel%7Cerase%7Cunlink%7Cshred%7Ctruncate%7Cremove-item%7Cri%7Cclear-content%7Cformat-volume%7Cgit%5Cs%2B%28clean%7Crm%29%7Cdrop%5Cs%2B%28table%7Cdatabase%29%29%28%5Cs%7C%24%29&flags=im&testString=rm%20-rf%20build%0ARemove-Item%20x%0Agit%20clean%20-fd%0Agit%20status%0Anpm%20run%20format
+export const SHELL_DELETES = /(^|[\s;&|(])(rm|rmdir|rd|del|erase|unlink|shred|truncate|remove-item|ri|clear-content|format-volume|git\s+(clean|rm)|drop\s+(table|database))(\s|$)/i
+
+// Shell command that throws away uncommitted or committed work. Matches: "git reset --hard", "git checkout -- .", "git stash drop", "git restore src"; rejects: "git checkout -b feature", "git stash".
+// https://regex101.com/?flavor=javascript&regex=git%5Cs%2B%28reset%5Cs%2B--%28hard%7Cmerge%7Ckeep%29%7Ccheckout%5Cs%2B%28--%5Cs%7C%5C.%7C-f%29%7Crestore%5Cs%7Cstash%5Cs%2B%28drop%7Cclear%29%7Cbranch%5Cs%2B-D%7Crebase%5Cs%7Cfilter-branch%7Cupdate-ref%5Cs%2B-d%29&flags=im&testString=git%20reset%20--hard%0Agit%20checkout%20--%20.%0Agit%20stash%20drop%0Agit%20restore%20src%0Agit%20checkout%20-b%20feature%0Agit%20stash
+export const SHELL_DISCARDS = /git\s+(reset\s+--(hard|merge|keep)|checkout\s+(--\s|\.|-f)|restore\s|stash\s+(drop|clear)|branch\s+-D|rebase\s|filter-branch|update-ref\s+-d)/i
+
+// Shell command that pushes or publishes something outside this PC. Matches: "git push origin main", "npm publish", "gh pr create", "vercel deploy"; rejects: "git pull", "npm run build".
+// https://regex101.com/?flavor=javascript&regex=%28%5E%7C%5B%5Cs%3B%26%7C%28%5D%29%28git%5Cs%2Bpush%7Cgh%5Cs%2B%28pr%7Crelease%7Crepo%7Cissue%7Cgist%7Cworkflow%7Capi%7Csecret%29%5Cs%7C%28npm%7Cpnpm%7Cyarn%7Cbun%7Ccargo%7Ctwine%7Cgem%7Cdocker%7Cvercel%7Cnetlify%7Cwrangler%7Cfirebase%7Cflyctl%7Cheroku%7Csupabase%29%5Cs%2B%28publish%7Cpush%7Cdeploy%7Cupload%7Clogin%7Crelease%29%29&flags=im&testString=git%20push%20origin%20main%0Anpm%20publish%0Agh%20pr%20create%0Avercel%20deploy%0Agit%20pull%0Anpm%20run%20build
+export const SHELL_PUBLISHES = /(^|[\s;&|(])(git\s+push|gh\s+(pr|release|repo|issue|gist|workflow|api|secret)\s|(npm|pnpm|yarn|bun|cargo|twine|gem|docker|vercel|netlify|wrangler|firebase|flyctl|heroku|supabase)\s+(publish|push|deploy|upload|login|release))/i
+
+// Shell command that installs software. Matches: "npm install left-pad", "pip install x", "winget install y", "bun add z"; rejects: "npm run test", "bun test".
+// https://regex101.com/?flavor=javascript&regex=%28%5E%7C%5B%5Cs%3B%26%7C%28%5D%29%28%28npm%7Cpnpm%7Cyarn%7Cbun%7Cbunx%7Cnpx%7Cpip%7Cpip3%7Cpipx%7Cuv%7Ccargo%7Cgem%7Cgo%7Cbrew%7Cchoco%7Cscoop%7Cwinget%7Capt%7Capt-get%7Cdotnet%7Cconda%7Cdnf%7Cpacman%29%5Cs%2B%28install%7Cadd%7Ci%7Cci%7Cupgrade%7Cupdate%7Ctool%7Cget%7Cx%29%28%5Cs%7C%24%29%7Cinstall-%28module%7Cpackage%7Cscript%29%7Cmsiexec%7Cstart-process%29&flags=im&testString=npm%20install%20left-pad%0Apip%20install%20x%0Awinget%20install%20y%0Abun%20add%20z%0Anpm%20run%20test%0Abun%20test
+export const SHELL_INSTALLS = /(^|[\s;&|(])((npm|pnpm|yarn|bun|bunx|npx|pip|pip3|pipx|uv|cargo|gem|go|brew|choco|scoop|winget|apt|apt-get|dotnet|conda|dnf|pacman)\s+(install|add|i|ci|upgrade|update|tool|get|x)(\s|$)|install-(module|package|script)|msiexec|start-process)/i
+
+// Shell command that can send data or a message to another machine. Matches: "curl -X POST https://x", "Invoke-RestMethod y", "ssh host", "scp a b"; rejects: "git diff", "ls".
+// https://regex101.com/?flavor=javascript&regex=%28%5E%7C%5B%5Cs%3B%26%7C%28%5D%29%28curl%7Cwget%7Cinvoke-webrequest%7Cinvoke-restmethod%7Ciwr%7Cirm%7Cssh%7Cscp%7Csftp%7Cftp%7Crsync%7Cmail%7Csendmail%7Csend-mailmessage%7Cnc%7Cncat%7Ctelnet%29%28%5Cs%7C%24%29&flags=im&testString=curl%20-X%20POST%20https%3A%2F%2Fx%0AInvoke-RestMethod%20y%0Assh%20host%0Ascp%20a%20b%0Agit%20diff%0Als
+export const SHELL_SENDS = /(^|[\s;&|(])(curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|ssh|scp|sftp|ftp|rsync|mail|sendmail|send-mailmessage|nc|ncat|telnet)(\s|$)/i

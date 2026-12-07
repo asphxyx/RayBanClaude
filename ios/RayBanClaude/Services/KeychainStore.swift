@@ -1,15 +1,13 @@
 import Foundation
 import Security
 
-/// Stores secrets (channel token, ElevenLabs key) in the iOS Keychain
+/// Stores the channel token in the iOS Keychain
 /// instead of in plain text in UserDefaults.
 enum KeychainStore {
     private static let service = "com.raybanclaude.secrets"
 
     enum Key: String {
         case channelToken
-        case elevenLabsAPIKey
-        case anthropicAPIKey
     }
 
     static func get(_ key: Key) -> String {

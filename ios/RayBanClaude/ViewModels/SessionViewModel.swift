@@ -15,11 +15,9 @@ enum SessionState: String {
 
 /// Which route a question is currently taking to Claude
 enum Route: Equatable {
-    /// PC: Claude Code (channel) or gateway
+    /// Claude Code on the PC
     case pc
-    /// No PC: directly to the Claude API
-    case direct
-    /// Neither PC reachable nor API key available
+    /// PC not reachable
     case none
 }
 
@@ -53,8 +51,14 @@ final class SessionViewModel: ObservableObject {
 
     /// Pairing from QR code – waiting for confirmation
     @Published var pendingPairing: PairingRequest?
-    /// Tool approval from Claude Code – waiting for Allow/Deny
+    /// Read-back of a risky action – waiting for the spoken "confirm" (anything else is a no)
     @Published private(set) var pendingPermission: PermissionRequest?
+
+    /// Live watching: frames are sampled and sent to Claude until it is stopped or times out
+    @Published private(set) var isWatching = false
+    @Published private(set) var watchGoal: String?
+    /// Interval, timeout and resolution as configured on the PC
+    @Published private(set) var watchSettings = WatchSettings()
 
     @Published var codeToast: DetectedCode?
 
@@ -64,22 +68,25 @@ final class SessionViewModel: ObservableObject {
     let cameraManager = CameraManager()
     let rayBanManager = RayBanManager()
     let phoneActions = PhoneActionHandler()
-    let directClient = DirectClaudeClient()
     /// What Claude remembers about you – in demo mode only in memory
     let memory = MemoryStore(persistent: !DemoMode.isActive)
 
     private var cancellables = Set<AnyCancellable>()
     private var watchdog: Task<Void, Never>?
-    private var lastGatewayMode: String?
-    /// Gateway conversation already knows the memory
-    private var gatewayMemorySent = false
+    private var watchTask: Task<Void, Never>?
+    /// Fingerprint of the watch frame sent last – frames that barely differ are skipped
+    private var lastWatchSignature: [UInt8]?
+    /// Ticks in a row without a camera frame
+    private var watchMisses = 0
+    /// After this many ticks without a frame, a photo is taken instead
+    private let watchMissLimit = 2
+    /// "PC unreachable" was already said for the current outage
+    private var announcedUnreachable = false
+    static let unreachableAnnouncement = "PC unreachable."
     /// The photo Claude received last (for "Take a photo" → save to the photo library)
     private var lastPhoto: (data: Data, date: Date)?
     /// For this long the last photo still counts as "the photo from just now"
     private let lastPhotoValidity: TimeInterval = 120
-    /// Route of the question currently being processed
-    private var processingRoute: Route = .none
-
     /// Without a delivery confirmation, a message counts as lost after this time
     private let ackTimeout: UInt64 = 10_000_000_000
     /// Without a reply from Claude, "Thinking" ends after this time
@@ -88,6 +95,8 @@ final class SessionViewModel: ObservableObject {
     private let followUpTimeout: TimeInterval = 8
     /// After the double tap, wait this long for the question (as after "Hey Claude")
     private let gestureListenTimeout: TimeInterval = 7
+    /// After a read-back, wait this long for "confirm"
+    private let confirmListenTimeout: TimeInterval = 12
     /// Question for the capture button – `VisionIntent` recognizes from it that a photo is needed
     static let gesturePhotoQuestion = "What do you see?"
 
@@ -140,7 +149,6 @@ final class SessionViewModel: ObservableObject {
         bridge.updateConfig(config)
         speechManager.setLanguage(config.speechLanguage)
         speechManager.setPauseThreshold(config.speechPauseThreshold)
-        speechManager.configureElevenLabs(apiKey: config.elevenLabsAPIKey, voiceId: config.elevenLabsVoiceId)
         speechManager.wakeWordEnabled = config.wakeWordEnabled
         phoneActions.memory = config.memoryEnabled ? memory : nil
         cameraManager.configure(frameInterval: config.videoFrameInterval, jpegQuality: config.videoJPEGQuality)
@@ -223,23 +231,27 @@ final class SessionViewModel: ObservableObject {
         switch bridgeState {
         case .connected:
             errorMessage = nil
+            announcedUnreachable = false
         case .failed(let message):
-            if route == .direct {
-                notice = "PC unreachable – asking directly"
-            } else {
-                errorMessage = message
+            errorMessage = message
+            connectionDown()
+            // Never fail silently: say it once per outage (the app keeps retrying on its own)
+            if !announcedUnreachable {
+                announcedUnreachable = true
+                announce(Self.unreachableAnnouncement)
             }
-            fallthrough
         case .disconnected, .connecting:
-            if processingRoute == .pc { finishProcessing() }
-            pendingPermission = nil
-            if route == .direct {
-                activateDirect()
-            } else if state != .disconnected {
-                speechManager.releaseMicrophone()
-                state = .disconnected
-            }
+            connectionDown()
         }
+    }
+
+    private func connectionDown() {
+        finishProcessing()
+        pendingPermission = nil
+        if isWatching { endWatching(reason: "disconnected") }
+        guard state != .disconnected else { return }
+        speechManager.releaseMicrophone()
+        state = .disconnected
     }
 
     private func setupBridgeCallbacks() {
@@ -275,14 +287,21 @@ final class SessionViewModel: ObservableObject {
             self?.errorMessage = message
             self?.finishProcessing()
         }
+        bridge.onWatch = { [weak self] update in self?.applyWatch(update) }
     }
 
     private func setupSpeechCallbacks() {
         speechManager.onSpeechPause = { [weak self] text in
             Task { await self?.handleUserSpeech(text) }
         }
-        speechManager.onVoiceNote = { [weak self] note in
-            self?.transcript.append(TranscriptMessage(role: .system, text: "🔈 [build \(Self.buildNumber)] \(note)"))
+        // "Stop" while Claude was speaking: quiet at once – and an open read-back counts as answered with no
+        speechManager.onBargeInStop = { [weak self] in
+            guard let self else { return }
+            let open = self.pendingPermission
+            self.dismissOpenAction()
+            self.state = self.restingState
+            self.goIdle()
+            if let open { Task { await self.answerPermission(open, allow: false) } }
         }
         speechManager.onWakeWord = { [weak self] in
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -290,8 +309,10 @@ final class SessionViewModel: ObservableObject {
         }
         speechManager.onSpeechFinished = { [weak self] in
             guard let self, self.state == .speaking else { return }
-            // canTalk instead of isConnected – otherwise there was never a follow-up without a PC (direct)
-            if self.config.autoListen && self.canTalk {
+            // A read-back is open: listen for "confirm", whatever the follow-up setting says
+            if self.awaitsConfirmation {
+                self.startListening(noSpeechTimeout: self.confirmListenTimeout)
+            } else if self.config.autoListen && self.canTalk {
                 // Wait briefly for a follow-up – with the wake word, return to standby afterwards
                 self.startListening(noSpeechTimeout: self.config.wakeWordEnabled ? self.followUpTimeout : nil)
             } else {
@@ -317,18 +338,14 @@ final class SessionViewModel: ObservableObject {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             let text = timer.isAlarm ? "Alarm: \(timer.label)." : "Your timer \(timer.label) has finished."
             self?.transcript.append(TranscriptMessage(role: .system, text: "⏱ \(text)"))
-            self?.speak(text, audioPath: nil)
+            self?.speak(text)
         }
     }
 
-    /// PC connected → PC; otherwise (if allowed and API key present) direct; otherwise nothing
-    var route: Route {
-        if config.connectionMode == .direct { return config.hasDirectKey ? .direct : .none }
-        if isConnected { return .pc }
-        return config.directFallback && config.hasDirectKey ? .direct : .none
-    }
+    /// PC connected → PC; otherwise nothing (there is no route without your own PC)
+    var route: Route { isConnected ? .pc : .none }
 
-    /// Can a question be asked right now (PC or direct)?
+    /// Can a question be asked right now?
     var canTalk: Bool { route != .none }
 
     /// Resting state without active recording: with wake word "Say Hey Claude", otherwise "Ready"
@@ -375,26 +392,15 @@ final class SessionViewModel: ObservableObject {
 
     func connect() async {
         errorMessage = nil
-        if config.connectionMode.usesPC {
-            if config.baseURL != nil, !config.channelToken.isEmpty {
-                await bridge.connect()
-            } else if !config.hasDirectKey {
-                errorMessage = "Not paired yet – scan the QR code in the PC dashboard or set up \"No PC\" in Settings"
-            }
+        guard config.isConfigured else {
+            errorMessage = "Not paired yet – scan the QR code in the PC dashboard"
+            return
         }
-        if route == .direct { activateDirect() }
-        if route == .none && config.connectionMode == .direct {
-            errorMessage = DirectError.missingKey.localizedDescription
-        }
-    }
-
-    /// Get going without a PC: start the camera and listen for the wake word
-    private func activateDirect() {
-        if !activeSource.isRunning { startActiveFrameSource() }
-        if state == .disconnected || state == .idle || state == .standby { goIdle() }
+        await bridge.connect()
     }
 
     func disconnect() {
+        if isWatching { endWatching(reason: "disconnected") }
         speechManager.releaseMicrophone()
         speechManager.stopSpeaking()
         cameraManager.stop()
@@ -434,11 +440,8 @@ final class SessionViewModel: ObservableObject {
         updated.remoteHost = pairing.remote ?? ""
         updated.gatewayPort = pairing.port
         updated.channelToken = pairing.token
-        updated.connectionMode = .channel
         config = updated
-        notice = pairing.remote == nil
-            ? "Paired with \(pairing.host)"
-            : "Paired – via Wi-Fi at home, via Tailscale when away"
+        notice = "Paired with \(pairing.host)"
         Task { await connect() }
     }
 
@@ -536,7 +539,7 @@ final class SessionViewModel: ObservableObject {
     private func handleGlassesGesture(_ gesture: GlassesGesture) {
         guard activeFrameSource == .rayBan else { return }
         guard canTalk else {
-            notice = "Not connected – pair with the PC or set up \"No PC\""
+            notice = "Not connected to the PC"
             return
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -563,15 +566,25 @@ final class SessionViewModel: ObservableObject {
     }
 
     private func handleUserSpeech(_ text: String) async {
-        // Open approval or follow-up question? Then "yes"/"no" is the answer to it.
-        if let request = pendingPermission, let allow = Self.interpretYesNo(text) {
-            await answerPermission(request, allow: allow)
+        // Open read-back? Then only the word "confirm" on its own lets it through – anything else is a no.
+        if let request = pendingPermission {
+            await answerPermission(request, allow: ConfirmWord.matches(text, word: bridge.confirmWord))
             goIdle()
             return
         }
-        if let confirmation = phoneActions.confirmation, confirmation.options.count == 1, let yes = Self.interpretYesNo(text) {
-            if yes { confirmAction(confirmation.options[0]) } else { dismissAction() }
+        if let confirmation = phoneActions.confirmation {
+            if confirmation.options.count == 1, ConfirmWord.matches(text, word: bridge.confirmWord) {
+                confirmAction(confirmation.options[0])
+            } else {
+                dismissAction()
+            }
             goIdle()
+            return
+        }
+        // Commands the app handles itself: "stop", "start watching …", "stop watching"
+        if let command = VoiceCommand.parse(text) {
+            currentTranscription = ""
+            await run(command)
             return
         }
         guard !isProcessing else {
@@ -579,37 +592,151 @@ final class SessionViewModel: ObservableObject {
             goIdle()
             return
         }
-        // This used to be "guard isConnected" – that completely blocked the no-PC (direct) route
-        let currentRoute = route
-        guard currentRoute != .none else {
-            errorMessage = "Not connected – pair with the PC or set up \"No PC\""
+        guard isConnected else {
+            errorMessage = "Not connected to the PC"
+            announce(Self.unreachableAnnouncement)
             return
         }
 
         let id = "ios-\(UUID().uuidString.prefix(8))"
-        let viaChannel = currentRoute == .pc && config.connectionMode == .channel
-        transcript.append(TranscriptMessage(id: id, role: .user, text: text, delivered: !viaChannel))
+        transcript.append(TranscriptMessage(id: id, role: .user, text: text, delivered: false))
         currentTranscription = ""
         isProcessing = true
-        processingRoute = currentRoute
         errorMessage = nil
         goIdle() // while Claude is thinking, the app keeps responding to "Hey Claude"
         // Like Meta AI: photo only if the question needs one – otherwise the camera stays off
         let image = VisionIntent.needsImage(text) ? await photoForQuestion() : nil
-
-        if currentRoute == .direct {
-            await sendDirect(text: text, image: image)
-        } else if viaChannel {
-            do {
-                armWatchdog(replyTimeout: false)
-                try await bridge.send(.init(id: id, text: text, source: activeFrameSource, mode: modeManager.activeMode, image: image))
-            } catch {
-                errorMessage = error.localizedDescription
-                finishProcessing()
-            }
-        } else {
-            await sendViaGateway(text: text, image: image)
+        do {
+            armWatchdog(replyTimeout: false)
+            try await bridge.send(.init(id: id, text: text, source: activeFrameSource, mode: modeManager.activeMode, image: image))
+        } catch {
+            errorMessage = error.localizedDescription
+            finishProcessing()
         }
+    }
+
+    private func run(_ command: VoiceCommand) async {
+        switch command {
+        case .stop:
+            speechManager.stopSpeaking()
+            goIdle()
+        case .startWatching(let goal):
+            await requestWatching(goal: goal)
+            goIdle()
+        case .stopWatching:
+            await requestWatchingStop()
+            goIdle()
+        }
+    }
+
+    // MARK: - Live watching
+
+    /// "Start watching (for …)": the PC switches it on and confirms – only then do frames flow.
+    func requestWatching(goal: String?) async {
+        guard isConnected else {
+            announce(Self.unreachableAnnouncement)
+            return
+        }
+        do {
+            try await bridge.sendWatchStart(goal: goal)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func requestWatchingStop() async {
+        guard isWatching else {
+            notice = "Watching is off"
+            return
+        }
+        endWatching(reason: "user")
+        do {
+            try await bridge.sendWatchStop()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The PC reports watching on/off (asked for by voice, by Claude, or ended by the timeout there)
+    private func applyWatch(_ update: ClaudeBridge.WatchUpdate) {
+        watchSettings = watchSettings.merging(update.wire)
+        if update.active {
+            watchGoal = update.goal
+            if !isWatching { beginWatching() }
+        } else if isWatching {
+            endWatching(reason: update.reason ?? "off")
+        }
+    }
+
+    private func beginWatching() {
+        isWatching = true
+        lastWatchSignature = nil
+        watchMisses = 0
+        Chime.shared.play(.watchOn)
+        transcript.append(TranscriptMessage(role: .system, text: "👁 Watching started" + (watchGoal.map { ": \($0)" } ?? "")))
+        let settings = watchSettings
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            // Never left running: the phone ends it itself, even if the PC's timeout message gets lost
+            let deadline = Date().addingTimeInterval(settings.timeoutMinutes * 60)
+            while !Task.isCancelled {
+                guard let self, self.isWatching else { return }
+                if Date() >= deadline {
+                    self.endWatching(reason: "timeout")
+                    try? await self.bridge.sendWatchStop()
+                    return
+                }
+                await self.sendWatchFrame()
+                try? await Task.sleep(nanoseconds: UInt64(self.watchSettings.intervalSeconds * 1_000_000_000))
+            }
+        }
+    }
+
+    private func endWatching(reason: String) {
+        guard isWatching else { return }
+        isWatching = false
+        watchGoal = nil
+        lastWatchSignature = nil
+        watchTask?.cancel()
+        watchTask = nil
+        Chime.shared.play(.watchOff)
+        let why = reason == "timeout" ? "after \(Int(watchSettings.timeoutMinutes)) minutes" : reason
+        transcript.append(TranscriptMessage(role: .system, text: "👁 Watching stopped (\(why))"))
+        if reason == "timeout" { notice = "Watching switched itself off" }
+    }
+
+    /// One tick: fetch a frame, downscale it, and send it only if the picture changed noticeably.
+    /// The frame is processed in memory and discarded – nothing is stored on the phone.
+    private func sendWatchFrame() async {
+        guard isConnected, !isProcessing, !speechManager.isSpeaking else { return }
+        guard let frame = await watchFrame(),
+              let prepared = WatchFrame.prepare(frame, maxDimension: watchSettings.maxDimension) else { return }
+        if let last = lastWatchSignature,
+           WatchFrame.changePercent(from: last, to: prepared.signature) < watchSettings.minChangePercent {
+            return
+        }
+        guard isWatching, isConnected else { return }
+        do {
+            try await bridge.send(.init(id: "watch-\(UUID().uuidString.prefix(8))", text: "", source: activeFrameSource,
+                                        mode: modeManager.activeMode, image: prepared.jpeg, isWatch: true))
+            lastWatchSignature = prepared.signature
+        } catch {
+            print("[Watch] Frame not sent: \(error.localizedDescription)")
+        }
+    }
+
+    /// Current camera frame. On the glasses the stream is kept awake between ticks; if no frame
+    /// arrives for a while, a photo is taken instead.
+    private func watchFrame() async -> Data? {
+        activeSource.prepareCapture()
+        if let frame = activeSource.consumeFrame() {
+            watchMisses = 0
+            return frame
+        }
+        watchMisses += 1
+        guard watchMisses >= watchMissLimit else { return nil }
+        watchMisses = 0
+        return await activeSource.capturePhoto()
     }
 
     /// Photo for a question: iPhone viewfinder → current frame; glasses → briefly turn the camera on, take a photo, turn it off again
@@ -658,113 +785,29 @@ final class SessionViewModel: ObservableObject {
         return photo
     }
 
-    /// No PC: directly to the Claude API; phone actions and photos run locally
-    private func sendDirect(text: String, image: Data?) async {
-        do {
-            let answer = try await directClient.ask(text, image: image, mode: modeManager.activeMode, config: config,
-                                                    memory: config.memoryEnabled ? memory.texts : nil) { [weak self] name, input in
-                await self?.executeDirectTool(name: name, input: input)
-                    ?? DirectClaudeClient.ToolOutput(text: "App not available", isError: true)
-            }
-            transcript.append(TranscriptMessage(role: .assistant, text: answer.text, toolCalls: answer.toolsUsed))
-            finishProcessing()
-            speak(answer.text, audioPath: nil)
-        } catch {
-            errorMessage = error.localizedDescription
-            finishProcessing()
-        }
-    }
-
-    private func executeDirectTool(name: String, input: [String: Any]) async -> DirectClaudeClient.ToolOutput {
-        switch name {
-        case "take_photo":
-            guard let photo = await takePhoto() else {
-                return DirectClaudeClient.ToolOutput(text: "No camera image available (glasses not ready or iPhone camera off)", isError: true)
-            }
-            return DirectClaudeClient.ToolOutput(text: "Current photo", imageJPEG: photo)
-        case "phone_action":
-            guard let kind = (input["action"] as? String).flatMap(PhoneAction.Kind.init(rawValue:)) else {
-                return DirectClaudeClient.ToolOutput(text: "Unknown action", isError: true)
-            }
-            let action = PhoneAction(
-                id: UUID().uuidString, kind: kind,
-                durationSeconds: input["duration_seconds"] as? Int,
-                time: input["time"] as? String,
-                date: input["date"] as? String,
-                label: input["label"] as? String,
-                contact: input["contact"] as? String,
-                number: input["number"] as? String,
-                text: input["text"] as? String,
-                destination: input["destination"] as? String
-            )
-            let result = await phoneActions.handle(action)
-            transcript.append(TranscriptMessage(role: .system, text: (result.ok ? "📱 " : "⚠️ ") + result.message))
-            return DirectClaudeClient.ToolOutput(text: result.message, isError: !result.ok)
-        case "remember":
-            guard config.memoryEnabled, let saved = memory.add(input["fact"] as? String ?? "") else {
-                return DirectClaudeClient.ToolOutput(text: "Nothing saved (empty or memory off)", isError: true)
-            }
-            directClient.acknowledgeMemory(memory.texts)
-            transcript.append(TranscriptMessage(role: .system, text: "🧠 Remembered: \(saved)"))
-            return DirectClaudeClient.ToolOutput(text: "Remembered – \(memory.items.count) entries in memory.")
-        case "forget":
-            let removed = memory.forget(matching: input["fact"] as? String ?? "")
-            guard !removed.isEmpty else { return DirectClaudeClient.ToolOutput(text: "Nothing is saved about that.") }
-            directClient.acknowledgeMemory(memory.texts)
-            transcript.append(TranscriptMessage(role: .system, text: "🧠 Forgotten: \(removed.joined(separator: ", "))"))
-            return DirectClaudeClient.ToolOutput(text: "Deleted: \(removed.joined(separator: " | "))")
-        default:
-            return DirectClaudeClient.ToolOutput(text: "Unknown tool \(name)", isError: true)
-        }
-    }
-
-    private func sendViaGateway(text: String, image: Data?) async {
-        let mode = modeManager.activeMode
-        // Only send the mode context when it changes (the conversation remembers it)
-        var prefix = lastGatewayMode == mode.id ? "" : "[Mode \"\(mode.name)\": \(mode.systemPrompt)]\n\n"
-        lastGatewayMode = mode.id
-        // Memory once per conversation (the gateway remembers the history); remembering only works in the app there
-        if config.memoryEnabled, !gatewayMemorySent, !memory.items.isEmpty {
-            prefix = MemoryStore.promptBlock(memory.texts) + "\n" + prefix
-        }
-        gatewayMemorySent = true
-        do {
-            let response = try await bridge.chatREST(text: prefix + text, images: image.map { [$0] } ?? [])
-            transcript.append(TranscriptMessage(role: .assistant, text: response.text, toolCalls: response.tool_calls.map(\.name)))
-            finishProcessing()
-            speak(response.text, audioPath: nil)
-        } catch {
-            errorMessage = error.localizedDescription
-            finishProcessing()
-        }
-    }
-
     private func handleReply(_ reply: ClaudeBridge.Reply) {
         transcript.append(TranscriptMessage(id: reply.id, role: .assistant, text: reply.text, attachments: reply.attachments))
-        finishProcessing()
-        if reply.audioPath == nil && reply.audioData == nil {
-            transcript.append(TranscriptMessage(role: .system, text: "🔈 [build \(Self.buildNumber)] The PC sent no voice audio – using the iPhone voice"))
+        guard reply.isWatch else {
+            finishProcessing()
+            speak(reply.text)
+            return
         }
-        speak(reply.text, audioPath: reply.audioPath, audioData: reply.audioData)
+        // Something worth saying while watching – but never talk over the user or an open read-back
+        if speechManager.listenMode != .command, !awaitsConfirmation, !speechManager.isSpeaking { speak(reply.text) }
     }
 
-    private static var buildNumber: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-    }
-
-    private func speak(_ text: String, audioPath: String?, audioData: Data? = nil) {
+    private func speak(_ text: String) {
         speechManager.stopListening()
         state = .speaking
-        if let audioData {
-            speechManager.playAudioData(audioData)
-        } else if let audioPath, let request = bridge.fileRequest(audioPath) {
-            speechManager.playRemoteAudio(request: request, fallbackText: text)
-        } else {
-            if let audioPath {
-                transcript.append(TranscriptMessage(role: .system, text: "🔈 Could not build the voice audio address (\(audioPath)) – using the iPhone voice"))
-            }
-            speechManager.speak(text)
-        }
+        speechManager.speak(text)
+    }
+
+    /// A short spoken notice that expects no answer (e.g. "PC unreachable")
+    private func announce(_ text: String) {
+        speechManager.stopListening()
+        speechManager.bargeInEnabled = false
+        speechManager.speak(text)
+        speechManager.bargeInEnabled = true
     }
 
     private func finishProcessing() {
@@ -832,9 +875,8 @@ final class SessionViewModel: ObservableObject {
 
     // MARK: - Memory
 
-    /// Send the memory list to Claude on the PC (channel only; direct and gateway get it with the question)
+    /// Send the memory list to Claude on the PC
     private func syncMemory() {
-        gatewayMemorySent = false
         Task {
             do {
                 try await bridge.sendMemory(memory.texts, enabled: config.memoryEnabled)
@@ -859,48 +901,40 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Approvals (permission relay)
+    // MARK: - Read-back and "confirm" (permission relay)
+
+    /// A read-back or a phone action is waiting for the spoken "confirm"
+    private var awaitsConfirmation: Bool { pendingPermission != nil || phoneActions.confirmation != nil }
 
     private func handlePermissionRequest(_ request: PermissionRequest) {
         pendingPermission = request
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        // Hands-free: read the question aloud, then answer with "yes"/"no"
-        let question = "Claude wants to run \(request.toolName). \(request.description). Allow?"
-        speak(question, audioPath: nil)
+        // Hands-free: read the action back in one sentence, then wait for the confirmation word.
+        // The word itself is not spoken here, so the microphone cannot pick it up from the speakers.
+        let action = request.description.isEmpty ? "Claude wants to use \(request.toolName)." : request.description
+        speak("\(action) To go ahead, say the confirmation word.")
     }
 
     func answerPermission(_ request: PermissionRequest, allow: Bool) async {
+        guard pendingPermission?.id == request.id || pendingPermission == nil else { return }
         pendingPermission = nil
         do {
             try await bridge.sendPermission(requestId: request.id, allow: allow)
-            transcript.append(TranscriptMessage(role: .system, text: allow ? "✅ \(request.toolName) allowed" : "⛔ \(request.toolName) denied"))
+            transcript.append(TranscriptMessage(role: .system, text: allow ? "✅ Confirmed: \(request.toolName)" : "⛔ Not confirmed: \(request.toolName)"))
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private static let yesWords = ["ja", "jawohl", "jo", "erlauben", "erlaube", "okay", "ok", "klar", "mach", "yes", "gerne", "anrufen", "senden", "los", "yeah", "yep", "sure", "allow", "approve", "go", "call", "send", "please", "sí", "si", "dale", "claro", "listo", "permitir", "permito", "aprobar", "llamar", "enviar", "manda", "mandá", "vale", "adelante", "bueno"]
-    private static let noWords = ["nein", "nö", "ne", "nicht", "ablehnen", "lehne", "stopp", "stop", "no", "abbrechen", "nope", "deny", "reject", "cancel", "never", "nop", "nunca", "cancelar", "cancela", "cancelá", "rechazar", "rechaza", "detente", "basta"]
-
-    /// Read "yes"/"no" from a spoken answer (nil = unclear)
-    static func interpretYesNo(_ text: String) -> Bool? {
-        let words = text.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        let saysNo = words.contains { noWords.contains($0) }
-        let saysYes = words.contains { yesWords.contains($0) }
-        if saysNo { return false } // when in doubt, deny
-        return saysYes ? true : nil
+    /// "Stop" also answers an open phone action with no
+    private func dismissOpenAction() {
+        if phoneActions.confirmation != nil { dismissAction() }
     }
 
     // MARK: - History
 
     func resetConversation() {
         transcript.removeAll()
-        bridge.resetConversation()
-        directClient.reset()
-        lastGatewayMode = nil
-        gatewayMemorySent = false
         errorMessage = nil
     }
 }

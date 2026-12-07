@@ -2,7 +2,6 @@
 node_modules/
 
 # Build output
-server/dist/
 ios/build/
 DerivedData/
 
@@ -19,6 +18,9 @@ ios/Secrets.xcconfig
 *.cer
 *.mobileprovision
 credentials*.json
+
+# Your own choices for voice work (allowed folders, watch settings) – template: glasses.config.example.json
+glasses.config.json
 
 # Local databases
 *.sqlite

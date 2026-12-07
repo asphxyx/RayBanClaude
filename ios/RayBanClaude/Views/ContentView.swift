@@ -90,7 +90,7 @@ struct ContentView: View {
             if showQuickActions {
                 quickActionBar.padding(.top, 6).transition(.opacity)
             }
-            if !viewModel.canTalk && !viewModel.config.isConfigured && !viewModel.config.hasDirectKey {
+            if !viewModel.canTalk && !viewModel.config.isConfigured {
                 pairingHint.padding(.horizontal, 16).padding(.top, 12)
             }
         }
@@ -350,7 +350,7 @@ struct ContentView: View {
                     .font(.hudDisplay(14))
                     .textCase(.uppercase)
                     .foregroundStyle(Color.hudInk)
-                Text("Start Claude on the PC, open the dashboard (localhost:18790) and scan the QR code with the iPhone camera.")
+                Text("Double-click start-glasses.cmd on the PC, then scan the QR code in the dashboard with the iPhone camera.")
                     .font(.caption)
                     .foregroundStyle(Color.hudMuted)
             }
@@ -647,7 +647,6 @@ struct ContentView: View {
     private var routeColor: Color {
         switch viewModel.route {
         case .pc: return .hudOK
-        case .direct: return .hudWarn
         case .none: return .hudBad
         }
     }
@@ -655,23 +654,20 @@ struct ContentView: View {
     private var routeIcon: String {
         switch viewModel.route {
         case .pc: return "desktopcomputer"
-        case .direct: return "antenna.radiowaves.left.and.right"
         case .none: return "wifi.slash"
         }
     }
 
     private var routeLabel: String {
         switch viewModel.route {
-        case .pc: return viewModel.viaTailscale ? "PC · away" : "PC"
-        case .direct: return "Direct"
+        case .pc: return viewModel.isWatching ? "PC · watching" : "PC"
         case .none: return "Offline"
         }
     }
 
     private var routeAccessibility: String {
         switch viewModel.route {
-        case .pc: return viewModel.viaTailscale ? "Connected to the PC via Tailscale while away" : "Connected to the PC"
-        case .direct: return "No PC, connected directly to Claude"
+        case .pc: return viewModel.isWatching ? "Connected to the PC, live watching is on" : "Connected to the PC"
         case .none: return "Not connected"
         }
     }
@@ -699,7 +695,7 @@ struct PermissionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Claude wants to run \(request.toolName)", systemImage: "lock.shield.fill")
+            Label("Confirm: \(request.toolName)", systemImage: "lock.shield.fill")
                 .font(.hudDisplay(13))
                 .textCase(.uppercase)
                 .foregroundStyle(Color.hudGold)
@@ -727,7 +723,7 @@ struct PermissionCard: View {
                 }
                 .buttonStyle(HUDButtonStyle(color: .hudOK, filled: true))
             }
-            Text("Or just say \"Yes\" or \"No\".").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
+            Text("Say \"confirm\" to allow – anything else is a no.").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
         }
         .padding(14)
         .hudPanel(border: Color.hudGold.opacity(0.7), glow: Color.hudGold.opacity(0.3), accent: .hudGold, tint: .hudGold)
@@ -956,7 +952,7 @@ struct ActionConfirmationCard: View {
             }
             .buttonStyle(HUDButtonStyle(color: .hudMuted))
             if confirmation.options.count == 1 {
-                Text("Or just say \"Yes\" or \"No\".").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
+                Text("Say \"confirm\" to allow – anything else is a no.").font(.hudMono(10)).foregroundStyle(Color.hudMuted)
             }
         }
         .padding(14)

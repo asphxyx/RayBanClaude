@@ -3,8 +3,8 @@
  * timer, alarm, cancel timer, call, message, navigation, reminder,
  * save photo to the library, location (also "remember where I parked").
  *
- * Every action is validated here via an allowlist. Calls, messages and navigation
- * are always confirmed by the user on the iPhone – Claude cannot trigger anything secretly.
+ * Every action is validated here via an allowlist. Calls and messages are read back
+ * and need the spoken word "confirm" (server.ts) – Claude cannot trigger them secretly.
  */
 
 import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
@@ -111,12 +111,12 @@ export const PHONE_ACTION_TOOL = {
   description: [
     "Do something on the user's iPhone: set a timer or alarm, cancel timers, start a phone call,",
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
-    'to the photo library (save_photo – when the user says "mach ein Foto" / "speicher das Foto"),',
-    'or get the current location (location – "wo bin ich?"; with label it is also remembered, e.g.',
-    'label "Auto geparkt" for "merk dir, wo ich geparkt habe"; navigate back later with the stored address).',
-    'For call/message pass the contact name exactly as the user said it (e.g. "Mama") – the phone looks',
-    'it up locally, contacts never leave the phone. Calls, messages and navigation are always confirmed',
-    'by the user on the phone. The result tells you whether it worked.',
+    'to the iPhone photo library (save_photo – only when the user asks to keep a photo),',
+    'or get the current location (location – "where am I?"; with label it is also remembered, e.g.',
+    'label "Car parked" for "remember where I parked"; navigate back later with the stored address).',
+    'For call/message pass the contact name exactly as the user said it (e.g. "Mom") – the phone looks',
+    'it up locally, contacts never leave the phone. Before a call or message the action is read back',
+    'to the user and only happens if they say "confirm". The result tells you whether it worked.',
   ].join(' '),
   inputSchema: {
     type: 'object',
@@ -125,7 +125,7 @@ export const PHONE_ACTION_TOOL = {
       duration_seconds: { type: 'integer', description: 'timer: duration in seconds (1–86400)' },
       time: { type: 'string', description: 'alarm/reminder: local time HH:MM (24 h); alarm = next occurrence' },
       date: { type: 'string', description: 'reminder: day as YYYY-MM-DD (omit for today/next occurrence of time)' },
-      label: { type: 'string', description: 'timer/alarm: short name, e.g. "Nudeln"; cancel_timer: which one (empty = all); location: name to remember the place by' },
+      label: { type: 'string', description: 'timer/alarm: short name, e.g. "Pasta"; cancel_timer: which one (empty = all); location: name to remember the place by' },
       contact: { type: 'string', description: 'call/message: contact name as spoken by the user' },
       number: { type: 'string', description: 'call/message: phone number, only if the user said one' },
       text: { type: 'string', description: 'message: the message text; reminder: what to remind of' },

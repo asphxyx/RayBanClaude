@@ -1,12 +1,11 @@
 import Foundation
 import Network
 
-/// Connection to the PC:
-/// - Channel mode: WebSocket to the Claude Code session (all MCP tools and skills, free with a subscription)
-/// - Gateway mode: REST to the standalone gateway server (Anthropic API key)
+/// Connection to the PC: a WebSocket to the channel server of the Claude Code session there.
 ///
-/// The PC can have two addresses: the one on the home Wi-Fi and – for on the go – its Tailscale address.
-/// The app tries them in order (without Wi-Fi, only Tailscale) and sticks with the one that responds.
+/// The PC is addressed by its Tailscale name, so the same address works at home and away. A second
+/// address is optional; the app tries them in order and sticks with the one that responds.
+/// A lost connection is retried forever (with a capped pause) until the user disconnects.
 @MainActor
 final class ClaudeBridge: NSObject, ObservableObject {
     enum ConnectionState: Equatable {
@@ -26,11 +25,20 @@ final class ClaudeBridge: NSObject, ObservableObject {
     struct Reply {
         let id: String
         let text: String
-        let audioPath: String?
-        /// The voice audio itself (MP3), when the PC sent it inside the reply
-        let audioData: Data?
         let replyTo: String?
         let attachments: [Attachment]
+        /// Reply to a live-watching frame
+        let isWatch: Bool
+    }
+
+    /// Live watching as the PC reports it
+    struct WatchUpdate {
+        let active: Bool
+        let goal: String?
+        /// Why it is off: user, timeout, disconnected, claude, off
+        let reason: String?
+        /// Interval, timeout, resolution … (from glasses.config.json on the PC)
+        let wire: [String: Any]
     }
 
     var onReply: ((Reply) -> Void)?
@@ -43,20 +51,25 @@ final class ClaudeBridge: NSObject, ObservableObject {
     /// Claude remembered or forgot something (on the PC): op = "add" | "remove"
     var onMemory: ((_ op: String, _ items: [String]) -> Void)?
     var onServerError: ((String) -> Void)?
+    var onWatch: ((WatchUpdate) -> Void)?
+    /// The word that lets a risky action through, as the PC expects it
+    private(set) var confirmWord = ConfirmWord.fallback
     var onConnected: (() -> Void)?
     var onDisconnected: (() -> Void)?
 
     private var config: ClaudeConfig
     private var urlSession: URLSession?
     private var webSocket: URLSessionWebSocketTask?
-    private var conversationId: String?
     private var reconnectAttempts = 0
     private var reconnectWork: DispatchWorkItem?
     private var isManualDisconnect = false
     /// Set on 401/429 – then do not reconnect endlessly, leave the message in place
     private var authFailure: String?
     private var pingTimer: Timer?
-    private let maxReconnectAttempts = 8
+    /// Longest pause between two reconnect attempts
+    private let maxReconnectDelay: TimeInterval = 30
+    /// WebSocket close code of the PC after the token was rotated
+    private static let tokenRotatedCloseCode = 4001
 
     /// Address currently being connected to or connected with
     private var activeHost = ""
@@ -95,9 +108,9 @@ final class ClaudeBridge: NSObject, ObservableObject {
         let changed = local != onLocalNetwork || reachable != networkReachable
         onLocalNetwork = local
         networkReachable = reachable
-        guard changed, reachable, !isManualDisconnect, authFailure == nil, config.connectionMode.usesPC else { return }
+        guard changed, reachable, !isManualDisconnect, authFailure == nil else { return }
         // Wi-Fi gone but still connected via the home address → the connection is dead: go straight to Tailscale
-        if state == .connected, !isRemote, !local, config.hasRemoteHost, config.connectionMode == .channel {
+        if state == .connected, !isRemote, !local, config.hasRemoteHost {
             closeSocket()
             hostQueue.removeAll()
             state = .connecting
@@ -105,11 +118,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
             return
         }
         guard case .failed = state else { return }
+        // Network is back or changed: don't wait for the next scheduled attempt
         reconnectAttempts = 0
         reconnectWork?.cancel()
         reconnectWork = nil
         hostQueue.removeAll()
-        Task { await connect() }
+        openWebSocket()
     }
 
     func updateConfig(_ config: ClaudeConfig) {
@@ -117,7 +131,6 @@ final class ClaudeBridge: NSObject, ObservableObject {
             || config.remoteHost != self.config.remoteHost
             || config.gatewayPort != self.config.gatewayPort
             || config.channelToken != self.config.channelToken
-            || config.connectionMode != self.config.connectionMode
         self.config = config
         if needsReconnect && state != .disconnected { disconnect() }
     }
@@ -128,11 +141,7 @@ final class ClaudeBridge: NSObject, ObservableObject {
         isManualDisconnect = false
         reconnectAttempts = 0
         hostQueue.removeAll()
-        switch config.connectionMode {
-        case .channel: openWebSocket()
-        case .gateway: await connectGateway()
-        case .direct: state = .disconnected // without a PC – no connection needed
-        }
+        openWebSocket()
     }
 
     func disconnect() {
@@ -184,25 +193,6 @@ final class ClaudeBridge: NSObject, ObservableObject {
         urlSession = nil
     }
 
-    private func connectGateway() async {
-        state = .connecting
-        var lastError: Error = BridgeError.notConfigured
-        for host in candidateHosts {
-            activeHost = host
-            do {
-                try await checkAuthorized()
-                isRemote = host != config.gatewayHost
-                state = .connected
-                onConnected?()
-                return
-            } catch {
-                lastError = error
-            }
-        }
-        isRemote = false
-        state = .failed(lastError.localizedDescription)
-    }
-
     // MARK: - Receiving
 
     private func receive(on task: URLSessionWebSocketTask) {
@@ -239,8 +229,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
                 state = .connected
                 reconnectAttempts = 0
                 startPingTimer()
+                if let word = json["confirm_word"] as? String, !word.isEmpty { confirmWord = word }
                 onConnected?()
+                if let wire = json["watch"] as? [String: Any] { reportWatch(wire) }
             }
+        case "watch":
+            reportWatch(json)
         case "ack":
             if let id = json["id"] as? String { onAck?(id) }
         case "reply":
@@ -251,10 +245,9 @@ final class ClaudeBridge: NSObject, ObservableObject {
             onReply?(Reply(
                 id: json["id"] as? String ?? UUID().uuidString,
                 text: json["text"] as? String ?? "",
-                audioPath: json["audio_url"] as? String,
-                audioData: (json["audio_b64"] as? String).flatMap { Data(base64Encoded: $0) },
                 replyTo: json["reply_to"] as? String,
-                attachments: files
+                attachments: files,
+                isWatch: json["watch"] as? Bool ?? false
             ))
         case "edit":
             if let id = json["id"] as? String, let newText = json["text"] as? String { onEdit?(id, newText) }
@@ -295,6 +288,15 @@ final class ClaudeBridge: NSObject, ObservableObject {
         }
     }
 
+    private func reportWatch(_ wire: [String: Any]) {
+        onWatch?(WatchUpdate(
+            active: wire["active"] as? Bool ?? false,
+            goal: wire["goal"] as? String,
+            reason: wire["reason"] as? String,
+            wire: wire
+        ))
+    }
+
     // MARK: - Reconnecting
 
     private func connectionLost() {
@@ -324,16 +326,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
             : "On the go without Tailscale the PC is not reachable – see Settings"
     }
 
-    /// Exponential backoff; the counter used to be reset on every attempt
-    /// and two paths triggered reconnects in parallel.
+    /// Exponential backoff up to `maxReconnectDelay`, then it keeps trying at that pace –
+    /// the PC may be asleep or the phone without network for a while.
     private func scheduleReconnect() {
-        guard !isManualDisconnect, authFailure == nil, config.connectionMode == .channel, reconnectWork == nil else { return }
-        guard reconnectAttempts < maxReconnectAttempts else {
-            state = .failed(unreachableMessage) // A network change starts a new attempt
-            return
-        }
+        guard !isManualDisconnect, authFailure == nil, reconnectWork == nil else { return }
         reconnectAttempts += 1
-        let delay = min(pow(2.0, Double(reconnectAttempts - 1)), 30.0)
+        let delay = min(pow(2.0, Double(min(reconnectAttempts, 6) - 1)), maxReconnectDelay)
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -373,12 +371,14 @@ final class ClaudeBridge: NSObject, ObservableObject {
         let mode: VisionMode
         var image: Data?
         var inReplyTo: String?
+        /// A live-watching frame (no words from the user)
+        var isWatch = false
     }
 
     /// Sends over the WebSocket; large images via HTTP upload (avoids Base64 bloat).
     func send(_ message: Outgoing) async throws {
         guard state == .connected else { throw BridgeError.notConnected }
-        if let image = message.image, image.count > 100_000 {
+        if let image = message.image, image.count > 100_000, !message.isWatch {
             do {
                 try await upload(message, image: image)
                 return
@@ -396,7 +396,19 @@ final class ClaudeBridge: NSObject, ObservableObject {
         ]
         if let image = message.image { payload["image"] = image.base64EncodedString() }
         if let reply = message.inReplyTo { payload["in_reply_to"] = reply }
+        if message.isWatch { payload["watch"] = true }
         try await sendJSON(payload)
+    }
+
+    /// Live watching on (with what to watch for) / off
+    func sendWatchStart(goal: String?) async throws {
+        var payload: [String: Any] = ["type": "watch_start"]
+        if let goal { payload["goal"] = goal }
+        try await sendJSON(payload)
+    }
+
+    func sendWatchStop() async throws {
+        try await sendJSON(["type": "watch_stop"])
     }
 
     /// Report the result of a phone action back to Claude
@@ -404,13 +416,17 @@ final class ClaudeBridge: NSObject, ObservableObject {
         try await sendJSON(["type": "action_result", "id": id, "ok": result.ok, "message": result.message])
     }
 
+    /// Answer to a read-back. The PC only accepts "allow" together with the confirmation word.
     func sendPermission(requestId: String, allow: Bool) async throws {
-        try await sendJSON(["type": "permission", "request_id": requestId, "behavior": allow ? "allow" : "deny"])
+        try await sendJSON([
+            "type": "permission", "request_id": requestId,
+            "behavior": allow ? "allow" : "deny", "phrase": allow ? confirmWord : "no",
+        ])
     }
 
     /// Memory list to the PC – Claude gets it with the next message (only in the PC's memory)
     func sendMemory(_ items: [String], enabled: Bool) async throws {
-        guard state == .connected, config.connectionMode == .channel else { return }
+        guard state == .connected else { return }
         try await sendJSON(["type": "memory_sync", "items": enabled ? items : [], "enabled": enabled])
     }
 
@@ -449,36 +465,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
         guard (200...299).contains(status) else { throw BridgeError.http(status) }
     }
 
-    // MARK: - Gateway mode (REST)
-
-    func chatREST(text: String, images: [Data]) async throws -> ChatResponse {
-        guard let url = activeConfig.chatURL else { throw BridgeError.notConfigured }
-        var request = authorizedRequest(url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 120
-        request.httpBody = try JSONEncoder().encode(ChatRequest(
-            text: text, images: images.map { $0.base64EncodedString() }, conversation_id: conversationId
-        ))
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw BridgeError.http(status) }
-        let chat = try JSONDecoder().decode(ChatResponse.self, from: data)
-        conversationId = chat.conversation_id
-        return chat
-    }
-
-    func resetConversation() {
-        conversationId = nil
-    }
-
     // MARK: - Helpers
 
-    /// Request with token – as Bearer for the channel, additionally as X-Gateway-Key for the gateway.
+    /// Request with the token as Bearer header
     func authorizedRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(config.channelToken)", forHTTPHeaderField: "Authorization")
-        request.setValue(config.channelToken, forHTTPHeaderField: "X-Gateway-Key")
         return request
     }
 
@@ -502,8 +494,12 @@ final class ClaudeBridge: NSObject, ObservableObject {
 extension ClaudeBridge: URLSessionWebSocketDelegate {
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                                 didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        let code = closeCode.rawValue
         Task { @MainActor [weak self] in
             guard let self, webSocketTask === self.webSocket else { return }
+            if code == Self.tokenRotatedCloseCode {
+                self.authFailure = "The token was rotated on the PC – scan the QR code in the dashboard again"
+            }
             self.connectionLost()
         }
     }

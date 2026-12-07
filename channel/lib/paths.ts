@@ -1,15 +1,18 @@
 /**
- * Storage locations in the PC's user folder (shared by the channel and the Claude app bridge).
+ * Storage locations. The channel keeps only its token, an optional `.env` (port) and
+ * short-lived frame files in the PC's user folder – no history, no recordings.
  */
 
 import { homedir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { SERVER_NAME } from './constants.ts'
 
 export const STATE_DIR = join(homedir(), '.claude', 'channels', SERVER_NAME)
-/** Conversation history of the glasses – one Markdown file per day */
-export const HISTORY_DIR = join(STATE_DIR, 'verlauf')
-/** Copy of the memory list (the iPhone app remains the source of truth) */
-export const MEMORY_FILE = join(STATE_DIR, 'gedaechtnis.json')
-/** Facts queued by the Claude app – the glasses pick them up the next time they connect */
-export const PENDING_MEMORY_FILE = join(STATE_DIR, 'gedaechtnis-neu.json')
+export const TOKEN_FILE = join(STATE_DIR, '.channel-token')
+export const ENV_FILE = join(STATE_DIR, '.env')
+/** Camera frames wait here for a few seconds until Claude has looked at them */
+export const INBOX_DIR = join(STATE_DIR, 'inbox')
+/** Attachments Claude sends to the app */
+export const OUTBOX_DIR = join(STATE_DIR, 'outbox')
+/** Root of this repository (two levels above `channel/lib`) */
+export const REPO_ROOT = resolve(import.meta.dir, '..', '..')

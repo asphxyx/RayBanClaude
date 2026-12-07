@@ -1,29 +1,16 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|resume|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/skills-cloud.sh\"",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/chat-sichern.sh\"",
-            "timeout": 30
+            "command": "bun \"${CLAUDE_PROJECT_DIR}/channel/guard.ts\"",
+            "timeout": 15
           }
         ]
       }
     ]
-  },
-  "effortLevel": "medium"
+  }
 }

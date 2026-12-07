@@ -2,60 +2,7 @@ import Foundation
 import Speech
 import AVFoundation
 
-// MARK: - ElevenLabs voices (optional, paid)
-
-struct ElevenLabsVoice: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let description: String
-
-    /// With the eleven_flash_v2_5 model, all voices also speak German.
-    static let allVoices: [ElevenLabsVoice] = [
-        ElevenLabsVoice(id: "XB0fDUnXU5powFXDhCwa", name: "Charlotte", description: "Warm, female"),
-        ElevenLabsVoice(id: "21m00Tcm4TlvDq8ikWAM", name: "Rachel", description: "Calm, female"),
-        ElevenLabsVoice(id: "EXAVITQu4vr4xnSDxMaL", name: "Sarah", description: "Soft, female"),
-        ElevenLabsVoice(id: "MF3mGyEYCl7XYWbV9V6O", name: "Elli", description: "Young, female"),
-        ElevenLabsVoice(id: "29vD33N1CtxCmqQRPOHJ", name: "Drew", description: "Balanced, male"),
-        ElevenLabsVoice(id: "2EiwWnXFnvU5JabPnv8n", name: "Clyde", description: "Deep, male"),
-        ElevenLabsVoice(id: "TxGEqnHWrfWFTfGW9XjX", name: "Josh", description: "Young, male"),
-        ElevenLabsVoice(id: "pNInz6obpgDQGcFmaJgB", name: "Adam", description: "Clear, male"),
-    ]
-
-    static func voice(for id: String) -> ElevenLabsVoice {
-        allVoices.first { $0.id == id } ?? allVoices[0]
-    }
-}
-
-/// Direct ElevenLabs call from the iPhone (gateway mode only; in channel mode the PC generates the audio)
-struct ElevenLabsTTSClient {
-    let apiKey: String
-
-    func synthesize(text: String, voiceId: String) async throws -> Data {
-        guard let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(voiceId)/stream") else {
-            throw URLError(.badURL)
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
-        request.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
-        request.timeoutInterval = 15
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "text": String(text.prefix(2500)),
-            "model_id": "eleven_flash_v2_5",
-            "voice_settings": ["stability": 0.5, "similarity_boost": 0.75],
-        ])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            // Provider error text only goes to the log, not the UI
-            print("[Speech] ElevenLabs error: \(String(data: data, encoding: .utf8) ?? "-")")
-            throw URLError(.badServerResponse)
-        }
-        return data
-    }
-}
-
-// MARK: - MP3 playback
+// MARK: - Audio playback
 
 @MainActor
 final class AudioDataPlayer: NSObject, AVAudioPlayerDelegate {
@@ -105,10 +52,12 @@ final class AudioDataPlayer: NSObject, AVAudioPlayerDelegate {
 
 // MARK: - Speech input and output
 
-/// Listening mode: standby (waits for “Hey Claude”/“Claudi”) or command (records the sentence).
+/// Listening mode: standby (waits for “Hey Claude”/“Claudi”), command (records the sentence) or
+/// barge-in (while Claude is speaking: only “stop” or the wake word get through).
 enum ListenMode: Equatable {
     case standby
     case command
+    case bargeIn
 }
 
 @MainActor
@@ -125,13 +74,17 @@ final class SpeechManager: NSObject, ObservableObject {
     var onWakeWord: (() -> Void)?
     /// Speech output finished naturally (not on cancellation)
     var onSpeechFinished: (() -> Void)?
-    /// Short diagnostic note when the PC's voice audio could not be used (shown in the transcript)
-    var onVoiceNote: ((String) -> Void)?
+    /// The user said “stop” while Claude was speaking – speech is already cut off
+    var onBargeInStop: (() -> Void)?
     /// Command listening ended without a command (error, timeout, nothing said)
     var onListeningStopped: ((String?) -> Void)?
 
     /// Wake word active? Then it returns to standby after every command.
     var wakeWordEnabled = false
+    /// Keep listening while Claude speaks, so “stop” or “Hey Claude” can interrupt
+    var bargeInEnabled = true
+    /// Words of the reply currently being spoken – the microphone may pick them up from the speakers
+    private var spokenWords: Set<String> = []
 
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -143,8 +96,6 @@ final class SpeechManager: NSObject, ObservableObject {
     private var tapInstalled = false
     private var languageCode: String = ClaudeConfig.defaultLanguage
 
-    private var elevenLabsClient: ElevenLabsTTSClient?
-    private var elevenLabsVoiceId: String = ElevenLabsVoice.allVoices[0].id
     private let appleSynthesizer = AVSpeechSynthesizer()
 
     private var silenceTimer: Timer?
@@ -184,11 +135,6 @@ final class SpeechManager: NSObject, ObservableObject {
         speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: code))
     }
 
-    func configureElevenLabs(apiKey: String, voiceId: String) {
-        elevenLabsClient = apiKey.isEmpty ? nil : ElevenLabsTTSClient(apiKey: apiKey)
-        elevenLabsVoiceId = voiceId
-    }
-
     func setPauseThreshold(_ threshold: TimeInterval) {
         pauseThreshold = threshold
     }
@@ -218,7 +164,7 @@ final class SpeechManager: NSObject, ObservableObject {
 
     /// - Parameter noSpeechTimeout: If no word comes within this time, listening ends (e.g. after an answer).
     func startListening(mode: ListenMode = .command, noSpeechTimeout: TimeInterval? = nil) throws {
-        if isSpeaking { stopSpeaking() }
+        if isSpeaking && mode != .bargeIn { stopSpeaking() }
         stopListening()
 
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
@@ -328,6 +274,7 @@ final class SpeechManager: NSObject, ObservableObject {
         switch mode {
         case .standby: enterStandby()
         case .command: handleRecognitionEnd()
+        case .bargeIn: stopListening()
         case nil: break
         }
     }
@@ -357,6 +304,24 @@ final class SpeechManager: NSObject, ObservableObject {
             guard !transcribedText.isEmpty else { return }
             resetSilenceTimer()
             if isFinal { handlePause() }
+        case .bargeIn:
+            if let command = WakeWord.command(in: text) {
+                // “Hey Claude …” while speaking: cut the reply off and take the new command
+                stopSpeaking(keepListening: true)
+                listenMode = .command
+                viaWakeWord = true
+                Chime.shared.play()
+                onWakeWord?()
+                transcribedText = command
+                if command.isEmpty {
+                    startNoSpeechTimer(wakeCommandTimeout, session: generation)
+                } else {
+                    resetSilenceTimer()
+                }
+            } else if VoiceCommand.saysStop(text, whileSpeaking: spokenWords) {
+                stopSpeaking()
+                onBargeInStop?()
+            }
         case nil:
             break
         }
@@ -366,6 +331,10 @@ final class SpeechManager: NSObject, ObservableObject {
     private func handleRecognitionEnd() {
         if listenMode == .standby {
             scheduleStandbyRestart()
+            return
+        }
+        if listenMode == .bargeIn {
+            stopListening()
             return
         }
         let heard = transcribedText
@@ -418,61 +387,33 @@ final class SpeechManager: NSObject, ObservableObject {
 
     // MARK: Speaking
 
-    /// Local speech output: ElevenLabs (if key set), otherwise the free iPhone voice.
+    /// Speech output with the free, built-in iPhone voice. While it speaks, the microphone keeps
+    /// listening for “stop” and the wake word (barge-in).
     func speak(_ text: String) {
         stopSpeaking()
         isSpeaking = true
-        if let client = elevenLabsClient {
-            Task {
-                do {
-                    let audio = try await client.synthesize(text: text, voiceId: elevenLabsVoiceId)
-                    guard isSpeaking else { return }
-                    AudioDataPlayer.shared.play(data: audio) { [weak self] in self?.finishSpeaking() }
-                } catch {
-                    guard isSpeaking else { return }
-                    speakWithApple(text)
-                }
-            }
-        } else {
-            speakWithApple(text)
+        spokenWords = Set(VoiceCommand.words(in: text))
+        speakWithApple(text)
+        guard bargeInEnabled else { return }
+        do {
+            try startListening(mode: .bargeIn)
+        } catch {
+            print("[Speech] Barge-in listening not available: \(error.localizedDescription)")
         }
     }
 
-    /// Play voice audio (MP3) that arrived inside the PC's reply.
-    func playAudioData(_ data: Data) {
-        stopSpeaking()
-        isSpeaking = true
-        AudioDataPlayer.shared.play(data: data) { [weak self] in self?.finishSpeaking() }
-    }
-
-    /// Play audio generated by the PC (channel mode, with token header).
-    func playRemoteAudio(request: URLRequest, fallbackText: String) {
-        stopSpeaking()
-        isSpeaking = true
-        Task {
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-                guard isSpeaking else { return }
-                AudioDataPlayer.shared.play(data: data) { [weak self] in self?.finishSpeaking() }
-            } catch {
-                print("[Speech] Audio from the PC could not be played (\(error.localizedDescription)) – iPhone voice")
-                onVoiceNote?("Voice audio from the PC failed (\(error.localizedDescription)) – using the iPhone voice")
-                guard isSpeaking else { return }
-                speakWithApple(fallbackText)
-            }
-        }
-    }
-
-    func stopSpeaking() {
+    /// - Parameter keepListening: the running recognition goes on (the wake word interrupted the reply)
+    func stopSpeaking(keepListening: Bool = false) {
         AudioDataPlayer.shared.stop()
         if appleSynthesizer.isSpeaking { appleSynthesizer.stopSpeaking(at: .immediate) }
         isSpeaking = false
+        if !keepListening && listenMode == .bargeIn { stopListening() }
     }
 
     private func finishSpeaking() {
         guard isSpeaking else { return }
         isSpeaking = false
+        if listenMode == .bargeIn { stopListening() }
         onSpeechFinished?()
     }
 

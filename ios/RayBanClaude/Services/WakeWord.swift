@@ -56,17 +56,33 @@ enum WakeWord {
     }
 }
 
-/// Short two-tone chime as “I'm listening” feedback – generated in memory
-/// and played over the active audio route (so also through the glasses).
+/// Short chimes as audible feedback – generated in memory and played over the active audio route
+/// (so also through the glasses): “I'm listening”, and live watching on / off.
 @MainActor
 final class Chime {
+    enum Cue {
+        /// Wake word heard (G5, D6)
+        case listening
+        /// Live watching starts: three rising tones
+        case watchOn
+        /// Live watching ends: three falling tones
+        case watchOff
+
+        var tones: [(frequency: Double, seconds: Double)] {
+            switch self {
+            case .listening: return [(784, 0.09), (1175, 0.13)]
+            case .watchOn: return [(523, 0.09), (659, 0.09), (784, 0.16)]
+            case .watchOff: return [(784, 0.09), (659, 0.09), (523, 0.16)]
+            }
+        }
+    }
+
     static let shared = Chime()
     private var player: AVAudioPlayer?
-    private let wav = Chime.makeWAV()
 
-    func play() {
+    func play(_ cue: Cue = .listening) {
         do {
-            let player = try AVAudioPlayer(data: wav)
+            let player = try AVAudioPlayer(data: Chime.makeWAV(cue.tones))
             player.volume = 0.7
             player.play()
             self.player = player
@@ -75,10 +91,9 @@ final class Chime {
         }
     }
 
-    /// 16-bit mono WAV with two short sine tones (G5, D6) and soft edges
-    private static func makeWAV() -> Data {
+    /// 16-bit mono WAV with short sine tones and soft edges
+    private static func makeWAV(_ tones: [(frequency: Double, seconds: Double)]) -> Data {
         let sampleRate = 44_100.0
-        let tones: [(frequency: Double, seconds: Double)] = [(784, 0.09), (1175, 0.13)]
         var samples: [Int16] = []
         for tone in tones {
             let count = Int(sampleRate * tone.seconds)

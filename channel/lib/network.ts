@@ -1,11 +1,11 @@
 /**
- * Network helpers: find the LAN address for the phone and detect local requests.
+ * Network helpers: find this PC's Tailscale address and name, and detect local requests.
  */
 
 import { networkInterfaces } from 'os'
-import { HTTP_DEFAULT_PORT } from './constants.ts'
+import { HTTP_DEFAULT_PORT, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_NAME_TTL_MS } from './constants.ts'
 import {
-  CGNAT_100, LAN_10, LAN_172, LAN_192, LINK_LOCAL, PORT_SUFFIX, TAILSCALE_IFACE, VIRTUAL_IFACE, WIFI_IFACE,
+  CGNAT_100, HOSTNAME, LAN_10, LAN_172, LAN_192, LINK_LOCAL, PORT_SUFFIX, TAILSCALE_IFACE, TRAILING_DOT, VIRTUAL_IFACE, WIFI_IFACE,
 } from './patterns.ts'
 
 export interface LanIp {
@@ -45,6 +45,38 @@ export function listLanIps(): readonly LanIp[] {
 export function findTailscaleIp(ips: readonly LanIp[] = listLanIps()): string | undefined {
   const byName = ips.find(ip => TAILSCALE_IFACE.test(ip.iface) && CGNAT_100.test(ip.address))
   return (byName ?? ips.find(ip => CGNAT_100.test(ip.address)))?.address
+}
+
+/** Strict variant for binding: only an address that sits on the Tailscale adapter itself. */
+export function findTailscaleBindIp(ips: readonly LanIp[] = listLanIps()): string | undefined {
+  return ips.find(ip => TAILSCALE_IFACE.test(ip.iface) && CGNAT_100.test(ip.address))?.address
+}
+
+/** The Tailscale command-line tool: on the PATH, or at the Windows default install location. */
+const TAILSCALE_COMMANDS = ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe'] as const
+const nameCache = { value: undefined as string | undefined, at: 0 }
+
+function askTailscale(command: string): string | undefined {
+  try {
+    const run = Bun.spawnSync([command, 'status', '--json'], { stdout: 'pipe', stderr: 'ignore', timeout: TAILSCALE_CLI_TIMEOUT_MS })
+    if (run.exitCode !== 0) return undefined
+    const status = JSON.parse(run.stdout.toString()) as { Self?: { DNSName?: unknown } } // shape of `tailscale status --json`
+    const name = typeof status.Self?.DNSName === 'string' ? status.Self.DNSName.replace(TRAILING_DOT, '') : ''
+    return HOSTNAME.test(name) ? name : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * MagicDNS name of this PC (e.g. "my-pc.tailnet.ts.net"). The app connects to this
+ * name, so the same pairing works at home and away and survives address changes.
+ */
+export function findTailscaleName(): string | undefined {
+  if (nameCache.at && Date.now() - nameCache.at < TAILSCALE_NAME_TTL_MS) return nameCache.value
+  nameCache.value = TAILSCALE_COMMANDS.map(askTailscale).find(Boolean)
+  nameCache.at = Date.now()
+  return nameCache.value
 }
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])

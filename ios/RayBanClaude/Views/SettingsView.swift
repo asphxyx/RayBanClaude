@@ -19,7 +19,6 @@ struct SettingsView: View {
             List {
                 Group {
                     connectionSection
-                    directSection
                     memorySection
                     modesSection
                     cameraSection
@@ -71,20 +70,16 @@ struct SettingsView: View {
             }
             .padding(.vertical, 4)
 
-            Picker("Connection type", selection: $viewModel.config.connectionMode) {
-                ForEach(ConnectionMode.allCases) { Text($0.label).tag($0) }
-            }
-
-            if viewModel.config.connectionMode.usesPC {
+            Group {
                 LabeledContent("PC address") {
-                    TextField("192.168.178.20", text: $viewModel.config.gatewayHost)
+                    TextField("my-pc.tailnet.ts.net", text: $viewModel.config.gatewayHost)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                 }
-                LabeledContent("Away (Tailscale)") {
-                    TextField("100.x.y.z – optional", text: $viewModel.config.remoteHost)
+                LabeledContent("Second address") {
+                    TextField("optional", text: $viewModel.config.remoteHost)
                         .multilineTextAlignment(.trailing)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -129,55 +124,11 @@ struct SettingsView: View {
 
     private var connectionDetail: String {
         guard viewModel.isConnected else { return "Scan the QR code or enter the details" }
-        return viewModel.viaTailscale ? "Away via Tailscale – runs on your Claude subscription" : "PC reachable, token valid"
+        return viewModel.isWatching ? "Live watching is on – \(viewModel.watchSettings.summary)" : "PC reachable, token valid"
     }
 
     private var connectionFooter: String {
-        switch viewModel.config.connectionMode {
-        case .channel:
-            return "Easiest way: double-click start.cmd on the PC and scan the QR code in the dashboard with the iPhone camera. Free with your Claude subscription, all PC tools available. Away from home: install Tailscale (free) on the PC and iPhone and pair again – then the app reaches your PC at home over mobile data too, still on your subscription."
-        case .gateway:
-            return "Gateway mode: standalone server on the PC with an Anthropic API key (pay per request). The token is shown in the server window at startup."
-        case .direct:
-            return "No PC: the iPhone asks Claude directly over the internet (mobile data works too). Needs an API key, see below."
-        }
-    }
-
-    // MARK: - No PC
-
-    private var directSection: some View {
-        Section {
-            LabeledContent("API key") {
-                SecureField("sk-ant-…", text: $viewModel.config.anthropicAPIKey)
-                    .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
-            if !viewModel.config.anthropicAPIKey.isEmpty && !viewModel.config.hasDirectKey {
-                Label("This does not look like an Anthropic API key (starts with sk-ant-)", systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(Color.hudWarn)
-            }
-            Picker("Model", selection: $viewModel.config.directModel) {
-                ForEach(DirectClaudeClient.models) { model in
-                    VStack(alignment: .leading) {
-                        Text(model.name)
-                        Text(model.hint).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .tag(model.id)
-                }
-            }
-            if viewModel.config.connectionMode.usesPC {
-                Toggle("Automatic when the PC is unreachable", isOn: $viewModel.config.directFallback)
-            }
-            Toggle("Web search (weather, opening hours …)", isOn: $viewModel.config.webSearchEnabled)
-            if let url = URL(string: "https://console.anthropic.com/settings/keys") {
-                Link(destination: url) { Label("Create an API key at Anthropic", systemImage: "key") }
-            }
-        } header: {
-            HUDLabel("No PC (on the go)")
-        } footer: {
-            Text("Costs per question – with Claude Opus 5.5 usually 1–3 cents, Sonnet about half, Haiku a fraction; each web search about 1 cent. Your Claude subscription does not apply here – on the go it only works through your subscription with Tailscale (see above). PC tools (email, files) are not available without the PC – timers, calls, navigation and photos are. The key is stored only in this iPhone's Keychain.")
-        }
+        "Double-click start-glasses.cmd on the PC and scan the QR code in the dashboard with the iPhone camera. The app talks only to Claude Code on your own PC, over Tailscale (sign in on the PC and the iPhone) – so it works at home and away, and runs on your Claude subscription. After rotate-token.cmd on the PC, scan the QR code again."
     }
 
     // MARK: - Memory
@@ -196,7 +147,7 @@ struct SettingsView: View {
         } header: {
             HUDLabel("Memory")
         } footer: {
-            Text("\"Hey Claude, remember …\" – Claude keeps it, with or without the PC. Knowledge from your Claude chats comes in by pasting or directly through the Claude desktop app on the PC (\"Transfer what you know about me to the glasses\").")
+            Text("\"Hey Claude, remember …\" – Claude keeps it. Knowledge from your Claude chats comes in by pasting or directly through the Claude desktop app on the PC (\"Transfer what you know about me to the glasses\").")
         }
     }
 
@@ -339,28 +290,13 @@ struct SettingsView: View {
             Toggle("Keep listening when the iPhone is locked", isOn: $viewModel.config.listenWhenLocked)
             Toggle("Keep display on while the app is open", isOn: $viewModel.config.keepScreenOn)
 
-            if viewModel.config.connectionMode != .channel {
-                LabeledContent("ElevenLabs key") {
-                    SecureField("optional", text: $viewModel.config.elevenLabsAPIKey)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                if !viewModel.config.elevenLabsAPIKey.isEmpty {
-                    Picker("Voice", selection: $viewModel.config.elevenLabsVoiceId) {
-                        ForEach(ElevenLabsVoice.allVoices) { Text("\($0.name) – \($0.description)").tag($0.id) }
-                    }
-                }
-            }
         } header: {
             HUDLabel("Language & Voice")
         } footer: {
             Text((viewModel.config.wakeWordEnabled
                   ? "With the wake word the app listens hands-free – like Meta AI, even with the iPhone locked in your pocket (the orange microphone dot then appears at the top right). Say \"Hey Claude\" or \"Claudi\" and then your question. Recognition runs only on the iPhone. "
                   : "")
-                 + (viewModel.config.connectionMode == .channel
-                 ? "The default is the free iPhone voice. You set an ElevenLabs voice in the PC dashboard. Tip: under iOS Settings → Accessibility → Spoken Content → Voices, download a \"Premium\" voice – it sounds much more natural."
-                 : "Without an ElevenLabs key the free iPhone voice is used."))
+                 + "Speech recognition and the voice are Apple's built-in ones and run on the iPhone. Say \"stop\" to interrupt an answer, \"start watching for …\" and \"stop watching\" for live watching. Tip: under iOS Settings → Accessibility → Spoken Content → Voices, download a \"Premium\" voice – it sounds much more natural.")
         }
     }
 
@@ -369,7 +305,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section {
             LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–") (build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "–"))")
-            if let url = URL(string: "https://github.com/MoinMornhart/RayBanClaude") {
+            if let url = URL(string: "https://github.com/asphxyx/RayBanClaude") {
                 Link(destination: url) { Label("Project on GitHub", systemImage: "chevron.left.forwardslash.chevron.right") }
             }
         } header: {
@@ -520,7 +456,7 @@ struct RayBanInstructionsView: View {
                         linkRow("Get the Meta AI app", "https://apps.apple.com/app/meta-ai/id1662457680")
                     }
                     Section(hud: "1 · Turn on developer mode") {
-                        step(1, "Meta AI app → Settings → your glasses → Developer mode → on")
+                        step(1, "Meta AI app → Settings → App Info → tap \"App version\" 5 times → switch Developer Mode on")
                         step(2, "Restart the glasses: hold the button for 15 seconds, then press briefly")
                         Text("Developer mode can switch itself off after firmware updates – if so, turn it on again.")
                             .font(.caption).foregroundStyle(Color.hudMuted)

@@ -1,0 +1,13 @@
+{
+  "allowedFolders": [
+    "C:\\Users\\YOU\\Projects\\my-first-project",
+    "C:\\Users\\YOU\\Projects\\my-second-project"
+  ],
+  "saveFolder": "C:\\Users\\YOU\\Pictures\\RayBanClaude",
+  "watch": {
+    "intervalSeconds": 5,
+    "timeoutMinutes": 10,
+    "maxDimension": 768,
+    "minChangePercent": 4
+  }
+}

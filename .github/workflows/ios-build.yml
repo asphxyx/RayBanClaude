@@ -37,6 +37,21 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      # Your Meta app ID and bundle ID never live in the repo: they come from the fork's Actions
+      # variables/secret (all optional, see ios/Secrets.xcconfig.example and MY-STEPS.md).
+      - name: Write Secrets.xcconfig from repository variables
+        working-directory: ios
+        env:
+          BUNDLE_ID: ${{ vars.RAYBANCLAUDE_BUNDLE_ID }}
+          META_APP_ID: ${{ vars.META_APP_ID }}
+          META_CLIENT_TOKEN: ${{ secrets.META_CLIENT_TOKEN }}
+        run: |
+          : > Secrets.xcconfig
+          if [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9.]+$ ]]; then echo "RAYBANCLAUDE_BUNDLE_ID = $BUNDLE_ID" >> Secrets.xcconfig; fi
+          if [[ "$META_APP_ID" =~ ^[0-9]+$ ]]; then echo "META_APP_ID = $META_APP_ID" >> Secrets.xcconfig; fi
+          if [[ "$META_CLIENT_TOKEN" =~ ^[A-Za-z0-9|_-]+$ ]]; then echo "META_CLIENT_TOKEN = $META_CLIENT_TOKEN" >> Secrets.xcconfig; fi
+          echo "Bundle ID: ${BUNDLE_ID:-default (com.raybanclaude.app)} · Meta app ID: ${META_APP_ID:-0 (Developer Mode)}"
+
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
