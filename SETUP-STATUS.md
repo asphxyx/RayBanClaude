@@ -16,9 +16,11 @@ yours (MY-STEPS.md).
 
 - **Audit of the fork: clean.** Nothing malicious found. No prebuilt binary or installer from it was
   downloaded or run; the installer and its release workflow were removed.
-- **iOS build: green** on the latest app code (run 47761336605, commit f192b0c, first attempt),
+- **iOS build: green** on the latest app code (run 47912961202, commit 572f487, build 13),
   artifact `RayBanClaude-ipa`. All third-party Actions are pinned to commit SHAs.
-- **Server tests: 80 pass**, typecheck clean, on Windows, macOS and Linux in CI.
+- **Server tests: 80 pass**, typecheck clean, on this PC and on Windows and Linux in CI. The
+  macOS job of that CI run (47912961470) was cancelled by GitHub after 15 minutes because no
+  macOS runner picked it up, so the run shows red; no test failed.
 - **Phone actions are off by default** except timer, alarm, cancel timer and save photo
   (`phoneActions` in `glasses.config.json`). Tested on the PC side: a switched-off action is
   refused, the explanation is sent to the phone to be spoken, and nothing else reaches the phone.
