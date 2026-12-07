@@ -15,6 +15,7 @@ import { decide, VOICE_ON } from '../lib/guard.ts'
 import { addFact, cleanMemoryItems, forgetFact, memoryBlock } from '../lib/memory.ts'
 import { findTailscaleBindIp, findTailscaleIp } from '../lib/network.ts'
 import { REPO_ROOT } from '../lib/paths.ts'
+import { DEFAULT_PHONE_ACTIONS, disabledExplanation, PHONE_ACTIONS } from '../lib/phone-actions.ts'
 import type { LanIp } from '../lib/network.ts'
 
 const lan = (address: string, iface: string): LanIp => ({ address, iface, rank: 0 })
@@ -92,6 +93,26 @@ describe('Allowed folders (glasses.config.json)', () => {
   test('a broken file falls back to the safe defaults', () => {
     writeFileSync(file, '{ not json')
     expect(loadConfig(file, projects).allowedFolders).toEqual([REPO_ROOT])
+    expect(loadConfig(file, projects).phoneActions).toEqual(DEFAULT_PHONE_ACTIONS)
+  })
+
+  test('phone actions: only timers, alarms and saving a photo are on unless the config says otherwise', () => {
+    expect(DEFAULT_PHONE_ACTIONS).toEqual(['timer', 'alarm', 'cancel_timer', 'save_photo'])
+    expect(loadConfig(join(projects, 'missing.json'), projects).phoneActions).toEqual(DEFAULT_PHONE_ACTIONS)
+    writeFileSync(file, JSON.stringify({ phoneActions: 'call' }))
+    expect(loadConfig(file, projects).phoneActions).toEqual(DEFAULT_PHONE_ACTIONS)
+  })
+
+  test('phone actions: the list enables exactly what it names, unknown names are dropped, an empty list switches all off', () => {
+    writeFileSync(file, JSON.stringify({ phoneActions: ['call', 'timer', 'format_disk', 42, 'call'] }))
+    expect(loadConfig(file, projects).phoneActions).toEqual(['timer', 'call'])
+    writeFileSync(file, JSON.stringify({ phoneActions: [] }))
+    expect(loadConfig(file, projects).phoneActions).toEqual([])
+  })
+
+  test('every phone action has a spoken explanation for when it is switched off', () => {
+    PHONE_ACTIONS.forEach(action => expect(disabledExplanation(action)).toContain(`"${action}"`))
+    expect(disabledExplanation('call')).toStartWith('Phone calls are switched off.')
   })
 
   test('paths are compared by real location, not by prefix or ".." tricks', () => {

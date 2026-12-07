@@ -7,15 +7,85 @@ password or any code; type those yourself where the real app asks.
 
 Choose one and use it everywhere below: `com.asphxyx.raybanclaude` (letters, digits, dots only).
 
-## 2. Meta: register the app
+## 2. Meta: verify, connect your account, register the app
 
-Do this soon. From 2026-12-09 Meta requires a verified developer account and a test account
-before Developer Mode works.
+Written from Meta's docs (Device Access Toolkit 1.1: "Developer account verification",
+"Onboarding and organization management", "Manage projects") as read on 2026-12-07. I could not
+open the Developer Center itself, so where the docs give no label I say so.
 
-1. Open https://wearables.developer.meta.com and sign in with your Meta developer account.
-2. If it asks for account verification or a test account, complete that first.
-3. Create a project/app for iOS. Enter the bundle ID from step 1.
-4. Note the **app ID** and the **client token** it shows.
+**Deadline.** From **2026-12-09** the Meta AI app checks, before it lets you switch on Developer
+Mode, that your Wearables Developer Center account is verified (identity or business) **and** that
+the Meta account signed in to the Meta AI app is your designated test account. Until then Developer
+Mode works without it. You must be 18 or older.
+
+🌐 = browser only, can be done away from home. 🏠 = needs the glasses or the PC.
+
+### 2a. Register 🌐
+
+1. Open https://wearables.developer.meta.com and sign in. Signing up sends you to
+   **work.meta.com** to set up a *Managed Meta Account*. This is a separate developer login, not
+   your personal Meta account.
+2. Accept the **Acceptable Use Policy** when asked.
+3. You land in a personal team (your organization) that is created at first login. Keep it.
+
+**If the signup verification code is rejected.** Meta's docs do not cover this, so these are
+general suggestions, not Meta's instructions:
+
+- Ask for a new code and use only the newest one. Older codes stop working.
+- Type it within a few minutes, and check the spam folder for the latest mail.
+- Try a private browser window or another browser, with ad blockers off.
+- Switch off any VPN or Tailscale exit node while signing up.
+- After several failures wait an hour before trying again; repeated tries can lock it for a while.
+- Start again directly at https://work.meta.com instead of from the Developer Center link.
+- Still stuck: use the help link on the work.meta.com sign-in page. I cannot do this part for you.
+
+### 2b. Verify your identity 🌐
+
+You are one person, so use **identity verification** (business verification is for registered
+companies and needs company documents).
+
+1. In the header, pick your team in the team selector.
+2. Left menu → **Team** → **Verification** tab.
+3. Click **Verify identity**. You need a government photo ID and a live selfie, so do this on a
+   device with a camera (your phone's browser works).
+4. Wait for the result. If it fails, the same place shows **Try again**.
+
+The docs do not say how long the review takes. Start today.
+
+### 2c. Connect the Meta account your glasses use (your test account) 🌐
+
+With identity verification you get one test account: your own personal Meta account, the one the
+Meta AI app on your iPhone is signed in with.
+
+1. Left menu → **Team** → **Members**.
+2. In your own row, under **Meta account**, click **Connect**. (If it says **Verify identity**
+   instead, finish 2b first.)
+3. Enter that account's email under **Meta account email** → **Get link**.
+4. Click **Open link** while logged in to that personal Meta account in the same browser, and accept.
+5. Back in the Developer Center the **Developer mode account** dialog shows **Active** and your row
+   shows **Connected**. **Manage** changes it later.
+
+### 2d. Register the iOS app 🌐
+
+1. Click **New project**. Name: up to 50 characters (letters, digits, spaces, underscores), for
+   example `RayBan Claude`. Add a description → **Create project**.
+2. In the project's sidebar open **Configuration** and add the mobile app details for iOS.
+   Enter the bundle ID `com.asphxyx.raybanclaude` where it asks for the iOS app. The docs name
+   only one iOS field, **Universal link**, and do not show a bundle ID field; if there is none,
+   skip it. Leave Universal link empty: this app uses a custom URL scheme, which is allowed in
+   Developer Mode.
+3. On the same page, the section **Application ID integration** shows the values to copy: the
+   **Wearables Application ID** (this is `META_APP_ID`) and the **client token**
+   (`META_CLIENT_TOKEN`). The docs say the client token is generated in the Developer Center but
+   not exactly where on the page it sits; look in that section.
+4. Keep the client token private. It goes into a GitHub secret in step 3, nowhere else.
+
+In Developer Mode the app also runs with app ID `0` and no client token, so a late answer from
+Meta on 2d does not block you. 2b and 2c do, from 2026-12-09.
+
+### 2e. Developer Mode on the phone 🏠
+
+This is step 4 below. It only succeeds after 2b and 2c once the deadline has passed.
 
 ## 3. GitHub: put the IDs where the build reads them
 
@@ -34,9 +104,13 @@ If you skip step 2 for now, the build still works with app ID 0 in Developer Mod
 
 ## 4. Glasses: Developer Mode
 
-1. iPhone → Meta AI app → Settings → App Info.
-2. Tap **App version** five times. Developer Mode appears; switch it on.
+1. iPhone → Meta AI app → **Settings** → **App Info**.
+2. Tap **App version** five times. A **Developer Mode** switch appears; switch it on → **Enable**.
 3. Restart the glasses (case closed, then open).
+
+If it will not switch on (from 2026-12-09): the Meta AI app must be signed in with the account you
+connected in 2c, the verification from 2b must be active, and the phone needs a network connection.
+Only one developer app can be registered on the glasses at a time.
 
 ## 5. Sideloadly: install the app
 
@@ -60,17 +134,34 @@ The menu names in 5 may differ slightly by Sideloadly version; I could not check
 
 ## 7. PC: firewall rule
 
-Open the folder `C:\Users\ethan\Projects\RayBanClaude`. Right-click `firewall.cmd` → **Run as
-administrator**. It adds one rule: port 18790, Tailscale only. Undo: run `firewall.cmd remove`
-the same way.
+1. Open the folder `%USERPROFILE%\Projects\RayBanClaude`.
+2. Double-click `firewall-status.cmd`. It lists every inbound rule that touches `bun.exe` or port
+   18790. No administrator needed. On 2026-12-07 it showed two **Block** rules named `bun.exe`:
+   Windows made them when the "Windows Security" popup for Bun was cancelled. While they exist
+   the phone cannot connect, because a Block rule beats an Allow rule.
+3. Right-click `firewall.cmd` → **Run as administrator**. It:
+   - removes every inbound rule Windows created for `bun.exe` (Block and Allow) and lists them,
+   - adds the one rule: TCP port 18790, Tailscale adapter only, from Tailscale addresses only.
+4. Run `firewall-status.cmd` again. You should see exactly one rule,
+   `RayBanClaude (Tailscale only)`, marked `[Allow]`.
+
+If the "Windows Security" popup for Bun appears again, click **Cancel**, then repeat 3.
+
+Undo: open an administrator terminal in that folder and run `firewall.cmd remove`. It removes only
+our own rule and touches nothing else.
 
 ## 8. Tell me which project folders voice work may touch
 
 Until you do, only the RayBanClaude folder is allowed.
 
 1. Copy `glasses.config.example.json` to `glasses.config.json`.
-2. In `allowedFolders`, list the folders under `C:\Users\ethan\Projects` you want. Remove the examples.
+2. In `allowedFolders`, list the folders under `%USERPROFILE%\Projects` you want. Remove the examples.
 3. Optional: change `saveFolder` (where "save that" puts pictures) and the watching values.
+4. Optional: `phoneActions` lists what Claude may do on the iPhone. The default is
+   `timer`, `alarm`, `cancel_timer`, `save_photo`. Calls, messages, navigation, reminders and
+   location are off: asking for one gets a spoken "switched off", and the app never asks for
+   contacts, location or reminders permission. To allow one, add its name: `call`, `message`,
+   `navigate`, `reminder`, `location`. No restart needed on the PC; reconnect the app once.
 
 ## 9. Start and pair
 

@@ -5,6 +5,10 @@
  *
  * Every action is validated here via an allowlist. Calls and messages are read back
  * and need the spoken word "confirm" (server.ts) – Claude cannot trigger them secretly.
+ *
+ * Only the actions listed under "phoneActions" in glasses.config.json are switched on;
+ * by default that is timer, alarm, cancel_timer and save_photo. Everything else is refused
+ * here on the PC and never reaches the phone.
  */
 
 import { CLOCK_TIME, ISO_DATE, PHONE } from './patterns.ts'
@@ -14,6 +18,22 @@ export const PHONE_ACTIONS = [
   'timer', 'alarm', 'cancel_timer', 'call', 'message', 'navigate', 'reminder', 'save_photo', 'location',
 ] as const
 export type PhoneActionName = (typeof PHONE_ACTIONS)[number]
+
+/** Switched on when glasses.config.json has no valid "phoneActions" list */
+export const DEFAULT_PHONE_ACTIONS: readonly PhoneActionName[] = ['timer', 'alarm', 'cancel_timer', 'save_photo']
+
+/** What the user hears first when an action is switched off */
+const SWITCHED_OFF: Readonly<Record<PhoneActionName, string>> = {
+  timer: 'Timers are switched off.',
+  alarm: 'Alarms are switched off.',
+  cancel_timer: 'Cancelling timers is switched off.',
+  call: 'Phone calls are switched off.',
+  message: 'Text messages are switched off.',
+  navigate: 'Navigation is switched off.',
+  reminder: 'Reminders are switched off.',
+  save_photo: 'Saving photos to the phone is switched off.',
+  location: 'Location is switched off.',
+}
 
 const MAX_TIMER_SECONDS = 86_400 // 24 hours
 const MAX_LABEL_CHARS = 60
@@ -100,16 +120,34 @@ function isPhoneAction(raw: unknown): raw is PhoneActionName {
   return PHONE_ACTIONS.some(a => a === raw)
 }
 
+/** The "phoneActions" list from glasses.config.json: known names only, the defaults if it is not a list. */
+export function cleanPhoneActions(raw: unknown): PhoneActionName[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_PHONE_ACTIONS]
+  return PHONE_ACTIONS.filter(action => raw.includes(action))
+}
+
+/** The action Claude asked for, if it is one this server knows. */
+export function requestedPhoneAction(args: Args): PhoneActionName {
+  if (!isPhoneAction(args.action)) throw new PhoneActionError(`action must be one of ${PHONE_ACTIONS.join(', ')}`)
+  return args.action
+}
+
+/** The sentence spoken to the user when Claude asks for an action that is switched off. */
+export function disabledExplanation(action: PhoneActionName): string {
+  return `${SWITCHED_OFF[action]} To allow it, add "${action}" to phoneActions in glasses.config.json on the PC.`
+}
+
 /** Validates the tool arguments and returns the sanitised payload for the app. */
 export function buildPhoneAction(args: Args): PhoneActionPayload {
-  if (!isPhoneAction(args.action)) throw new PhoneActionError(`action must be one of ${PHONE_ACTIONS.join(', ')}`)
-  return BUILDERS[args.action](args)
+  return BUILDERS[requestedPhoneAction(args)](args)
 }
 
 export const PHONE_ACTION_TOOL = {
   name: 'phone_action',
   description: [
-    "Do something on the user's iPhone: set a timer or alarm, cancel timers, start a phone call,",
+    "Do something on the user's iPhone. Only the actions the user switched on work (by default timer,",
+    'alarm, cancel_timer and save_photo); a switched-off action is refused and the user is told why.',
+    'Actions: set a timer or alarm, cancel timers, start a phone call,',
     'prepare a text message, start navigation, add a reminder (iOS Reminders app), save the last photo',
     'to the iPhone photo library (save_photo – only when the user asks to keep a photo),',
     'or get the current location (location – "where am I?"; with label it is also remembered, e.g.',

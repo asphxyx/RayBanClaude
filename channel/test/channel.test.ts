@@ -47,7 +47,10 @@ const home = mkdtempSync(join(tmpdir(), 'raybanclaude-test-'))
 const saveFolder = join(home, 'saved')
 const configFile = join(home, 'glasses.config.json')
 const stateDir = join(home, '.claude', 'channels', 'raybanclaude')
-writeFileSync(configFile, JSON.stringify({ saveFolder, watch: { intervalSeconds: 5, timeoutMinutes: 10, maxDimension: 768 } }))
+const baseConfig = { saveFolder, watch: { intervalSeconds: 5, timeoutMinutes: 10, maxDimension: 768 } }
+/** Everything except navigation is switched on here; the defaults are covered in lib.test.ts */
+const ENABLED_ACTIONS = ['timer', 'alarm', 'cancel_timer', 'call', 'message', 'reminder', 'save_photo', 'location']
+writeFileSync(configFile, JSON.stringify({ ...baseConfig, phoneActions: ENABLED_ACTIONS }))
 const testEnv = {
   ...process.env, HOME: home, USERPROFILE: home, RAYBANCLAUDE_PORT: String(TEST_PORT), RAYBANCLAUDE_NO_BROWSER: '1', RAYBANCLAUDE_CONFIG: configFile,
 }
@@ -472,6 +475,35 @@ describe('Phone actions (phone_action)', () => {
     const noText = await rpc('tools/call', { name: 'phone_action', arguments: { action: 'reminder', time: '09:00' } })
     expect(noText.isError).toBe(true)
     expect(inbox.some(m => m.type === 'phone_action')).toBe(false)
+    ws.close()
+  })
+
+  test('the phone is told which actions are switched on', async () => {
+    const { ws, inbox } = await openSocket()
+    const status = await waitFor(() => inbox.find(m => m.type === 'status'), 'status')
+    expect(status.phone_actions).toEqual(ENABLED_ACTIONS)
+    ws.close()
+  })
+
+  test('a switched-off action is refused on the PC, explained out loud and never reaches the phone', async () => {
+    const { ws, inbox } = await openSocket()
+    const result = await rpc('tools/call', { name: 'phone_action', arguments: { action: 'navigate', destination: 'Main Street 1' } })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('REFUSED')
+    const spoken = await waitFor(() => inbox.find(m => m.type === 'reply'), 'spoken explanation')
+    expect(spoken.text).toBe('Navigation is switched off. To allow it, add "navigate" to phoneActions in glasses.config.json on the PC.')
+    expect(inbox.some(m => m.type === 'phone_action' || m.type === 'permission_request')).toBe(false)
+    ws.close()
+  })
+
+  test('the list is read fresh: switching an action off takes effect without a restart', async () => {
+    const { ws, inbox } = await openSocket()
+    writeFileSync(configFile, JSON.stringify({ ...baseConfig, phoneActions: ['timer'] }))
+    const call = await rpc('tools/call', { name: 'phone_action', arguments: { action: 'call', contact: 'Mom' } })
+    writeFileSync(configFile, JSON.stringify({ ...baseConfig, phoneActions: ENABLED_ACTIONS }))
+    expect(call.isError).toBe(true)
+    expect(JSON.stringify(call.content)).toContain('Phone calls are switched off')
+    expect(inbox.some(m => m.type === 'phone_action' || m.type === 'permission_request')).toBe(false)
     ws.close()
   })
 })

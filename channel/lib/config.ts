@@ -14,6 +14,8 @@ import {
   WATCH_INTERVAL_SECONDS, WATCH_MAX_DIMENSION, WATCH_MIN_CHANGE_PERCENT, WATCH_TIMEOUT_MINUTES,
 } from './constants.ts'
 import { REPO_ROOT } from './paths.ts'
+import { cleanPhoneActions } from './phone-actions.ts'
+import type { PhoneActionName } from './phone-actions.ts'
 
 export interface WatchConfig {
   /** Seconds between two frames the phone samples while watching */
@@ -32,6 +34,8 @@ export interface GlassesConfig {
   /** Where "save that" writes the photo and note */
   readonly saveFolder: string
   readonly watch: WatchConfig
+  /** phone_action kinds that are switched on; everything else is refused on the PC */
+  readonly phoneActions: readonly PhoneActionName[]
 }
 
 interface Range { readonly fallback: number; readonly min: number; readonly max: number }
@@ -101,5 +105,6 @@ export function loadConfig(path: string = CONFIG_FILE, projectsRoot: string = PR
       maxDimension: Math.round(clamp(watch.maxDimension, WATCH_MAX_DIMENSION)),
       minChangePercent: clamp(watch.minChangePercent, WATCH_MIN_CHANGE_PERCENT),
     },
+    phoneActions: cleanPhoneActions(raw.phoneActions),
   }
 }

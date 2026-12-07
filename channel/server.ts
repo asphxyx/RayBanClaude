@@ -43,8 +43,8 @@ import {
   cleanId, cleanModeName, cleanSource, cleanText, HttpError, isValidId, parsePort, requireImage,
 } from './lib/validate.ts'
 import type { ImageExt, Source } from './lib/validate.ts'
-import { buildPhoneAction, PHONE_ACTION_TOOL } from './lib/phone-actions.ts'
-import type { PhoneActionPayload } from './lib/phone-actions.ts'
+import { buildPhoneAction, disabledExplanation, PHONE_ACTION_TOOL, PhoneActionError, requestedPhoneAction } from './lib/phone-actions.ts'
+import type { PhoneActionName, PhoneActionPayload } from './lib/phone-actions.ts'
 
 // ── Platform ───────────────────────────────────────────────────────────────
 const PLATFORM = platform()
@@ -230,7 +230,7 @@ interface WatchWire {
 }
 
 type WireOut =
-  | { readonly type: 'status'; readonly status: 'connected'; readonly version: string; readonly confirm_word: string; readonly watch: WatchWire }
+  | { readonly type: 'status'; readonly status: 'connected'; readonly version: string; readonly confirm_word: string; readonly watch: WatchWire; readonly phone_actions: readonly PhoneActionName[] }
   | { readonly type: 'ack'; readonly id: string }
   | { readonly type: 'reply'; readonly id: string; readonly text: string; readonly reply_to?: string; readonly watch?: boolean; readonly files?: readonly Attachment[] }
   | { readonly type: 'edit'; readonly id: string; readonly text: string }
@@ -535,7 +535,9 @@ const INSTRUCTIONS = [
   '- If you could not tell which project or what change was meant, ask one short question instead of guessing.',
   '',
   'PHONE:',
-  '- For timers, alarms, phone calls, text messages, navigation, reminders and location use phone_action – it runs on the user\'s iPhone.',
+  '- For timers, alarms and saving a photo to the phone use phone_action – it runs on the user\'s iPhone.',
+  '- Phone calls, text messages, navigation, reminders and location are switched off unless the user enabled them in glasses.config.json.',
+  '  If phone_action refuses one, the user has already heard why – do not retry and do not look for another way to do it.',
   '  Example: "Set a timer for 10 minutes for the pasta" → phone_action {action:"timer", duration_seconds:600, label:"Pasta"}, then confirm briefly via reply.',
   '- Calls and messages are read back to the user by the tool itself and only happen after the spoken "confirm"; the result tells you what happened.',
   '',
@@ -661,6 +663,14 @@ const READ_BACK: Readonly<Partial<Record<PhoneActionPayload['action'], (p: Phone
   message: p => `Send a message to ${p.contact ?? p.number} saying: ${p.text}`,
 }
 
+/** A switched-off action never reaches the phone; the server says why itself, whatever Claude does next. */
+function refuseDisabledAction(action: PhoneActionName): never {
+  const text = disabledExplanation(action)
+  if (clients.size) broadcast({ type: 'reply', id: nextId(), text })
+  logActivity({ direction: 'out', source: 'server', text: `📱 ${action} refused: switched off` })
+  throw new PhoneActionError(`REFUSED – ${text} The user has just been told this out loud. Do not retry.`)
+}
+
 function saveFrameAndNote(note: string): string[] {
   const frame = recent.frame && Date.now() - recent.frame.at <= C.SAVE_WINDOW_MS ? recent.frame : undefined
   if (!frame && !note) throw new Error(`Nothing to save: no camera frame from the last ${C.SAVE_WINDOW_MINUTES} minutes and no note.`)
@@ -741,6 +751,8 @@ const TOOL_HANDLERS: Readonly<Record<string, (args: ToolArgs) => Promise<ToolRes
   },
 
   async phone_action(args) {
+    const action = requestedPhoneAction(args)
+    if (!loadConfig().phoneActions.includes(action)) return refuseDisabledAction(action)
     const payload = buildPhoneAction(args)
     requireClients()
     const readBack = READ_BACK[payload.action]
@@ -1056,6 +1068,7 @@ function handleLocalInfo(): Response {
     allowedFolders: config.allowedFolders,
     saveFolder: config.saveFolder,
     watch: watchWire(config.watch),
+    phoneActions: config.phoneActions,
     platform: PLATFORM,
     version: C.VERSION,
   })
@@ -1207,8 +1220,10 @@ function serve(hostname: string): BunServer<WsData> {
       open(ws) {
         clients.add(ws)
         log(`📱 App connected (${clients.size} active)`)
+        const config = loadConfig()
         ws.send(JSON.stringify({
-          type: 'status', status: 'connected', version: C.VERSION, confirm_word: C.CONFIRM_WORD, watch: watchWire(loadConfig().watch),
+          type: 'status', status: 'connected', version: C.VERSION, confirm_word: C.CONFIRM_WORD,
+          watch: watchWire(config.watch), phone_actions: config.phoneActions,
         } satisfies WireOut))
       },
       close(ws) {

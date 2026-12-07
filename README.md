@@ -35,6 +35,8 @@ No API key, no paid service.
 - No real-money actions by voice, ever.
 - Frames are deleted after the answer. Nothing is kept unless you say "save that".
 - Voice-driven work stays inside the folders you list in `glasses.config.json`.
+- On the iPhone only timers, alarms and saving a photo are on. Calls, messages, navigation,
+  reminders and location are off until you list them under `phoneActions`.
 - The server listens on localhost and Tailscale only, with a token (`rotate-token.cmd` replaces it).
 
 ## Start here
@@ -46,10 +48,11 @@ No API key, no paid service.
 | File | Purpose |
 |---|---|
 | `start-glasses.cmd` | Starts the server and Claude Code together |
-| `firewall.cmd` | Adds or removes the one Tailscale-only firewall rule (run as administrator) |
+| `firewall.cmd` | Run as administrator: clears the rules Windows made for Bun, adds the one Tailscale-only rule. `remove` takes ours out |
+| `firewall-status.cmd` | Lists every inbound rule touching Bun or port 18790 |
 | `never-sleep.cmd` | `on` / `off` / `status`: keep the PC awake while plugged in |
 | `rotate-token.cmd` | New pairing token |
-| `glasses.config.example.json` | Template: allowed folders, save folder, watching values |
+| `glasses.config.example.json` | Template: allowed folders, save folder, watching values, enabled phone actions |
 | `ios/Secrets.xcconfig.example` | Template: bundle ID and Meta app ID |
 
 ## For developers

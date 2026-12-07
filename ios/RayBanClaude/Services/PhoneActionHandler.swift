@@ -14,6 +14,11 @@ import UserNotifications
 struct PhoneAction: Identifiable {
     enum Kind: String {
         case timer, alarm, cancel_timer, call, message, navigate, reminder, save_photo, location
+
+        /// Switched on until the PC says otherwise ("phoneActions" in glasses.config.json).
+        /// Calls, messages, navigation, reminders and location stay off – and with them the
+        /// contacts, location and reminders permission prompts.
+        static let defaultEnabled: Set<Kind> = [.timer, .alarm, .cancel_timer, .save_photo]
     }
 
     let id: String
@@ -85,6 +90,8 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     var latestPhoto: (() async -> Data?)?
     /// Memory for “Remember where I parked”
     weak var memory: MemoryStore?
+    /// Actions the PC has switched on. Anything else is refused before iOS is asked for any permission.
+    var enabledKinds = PhoneAction.Kind.defaultEnabled
 
     private let center = UNUserNotificationCenter.current()
     private let contactStore = CNContactStore()
@@ -100,6 +107,9 @@ final class PhoneActionHandler: NSObject, ObservableObject {
     }
 
     func handle(_ action: PhoneAction) async -> ActionResult {
+        guard enabledKinds.contains(action.kind) else {
+            return ActionResult(ok: false, message: "“\(action.kind.rawValue)” is switched off (phoneActions in glasses.config.json on the PC)")
+        }
         switch action.kind {
         case .timer:
             guard let seconds = action.durationSeconds, seconds > 0 else { return ActionResult(ok: false, message: "Duration missing") }

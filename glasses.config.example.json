@@ -9,5 +9,6 @@
     "timeoutMinutes": 10,
     "maxDimension": 768,
     "minChangePercent": 4
-  }
+  },
+  "phoneActions": ["timer", "alarm", "cancel_timer", "save_photo"]
 }

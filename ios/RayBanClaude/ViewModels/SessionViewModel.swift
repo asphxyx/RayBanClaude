@@ -851,6 +851,7 @@ final class SessionViewModel: ObservableObject {
     // MARK: - Phone actions (tool phone_action)
 
     private func handlePhoneAction(_ action: PhoneAction) async {
+        phoneActions.enabledKinds = bridge.enabledPhoneActions
         let result = await phoneActions.handle(action)
         transcript.append(TranscriptMessage(role: .system, text: (result.ok ? "📱 " : "⚠️ ") + result.message))
         if phoneActions.confirmation != nil {

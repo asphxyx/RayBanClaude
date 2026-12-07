@@ -57,6 +57,9 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ iPhone app (ios/) ──WebSocket + 
 
 Tools the server gives Claude: `reply`, `edit_message`, `request_photo`, `confirm_action`,
 `save_that`, `set_watching`, `watch_pass`, `phone_action`, `remember`, `forget`.
+`phone_action` only carries out the kinds listed under `phoneActions` in `glasses.config.json`
+(default: timer, alarm, cancel_timer, save_photo). The server refuses the rest and sends the
+phone a sentence saying so; the app checks the same list before asking iOS for any permission.
 
 ## The "confirm" gate
 

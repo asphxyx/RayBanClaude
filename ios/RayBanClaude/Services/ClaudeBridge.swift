@@ -54,6 +54,8 @@ final class ClaudeBridge: NSObject, ObservableObject {
     var onWatch: ((WatchUpdate) -> Void)?
     /// The word that lets a risky action through, as the PC expects it
     private(set) var confirmWord = ConfirmWord.fallback
+    /// Phone actions the PC has switched on ("phoneActions" in glasses.config.json)
+    private(set) var enabledPhoneActions = PhoneAction.Kind.defaultEnabled
     var onConnected: (() -> Void)?
     var onDisconnected: (() -> Void)?
 
@@ -230,6 +232,9 @@ final class ClaudeBridge: NSObject, ObservableObject {
                 reconnectAttempts = 0
                 startPingTimer()
                 if let word = json["confirm_word"] as? String, !word.isEmpty { confirmWord = word }
+                if let names = json["phone_actions"] as? [String] {
+                    enabledPhoneActions = Set(names.compactMap(PhoneAction.Kind.init(rawValue:)))
+                }
                 onConnected?()
                 if let wire = json["watch"] as? [String: Any] { reportWatch(wire) }
             }
