@@ -21,6 +21,11 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem Claude must run on the Claude subscription login, never on a paid API key. These only
+rem affect this window; your saved environment variables are left alone.
+set "ANTHROPIC_API_KEY="
+set "ANTHROPIC_AUTH_TOKEN="
+
 rem Switches the voice safety gate on (channel\guard.ts, wired up in .claude\settings.json)
 set "RAYBANCLAUDE_VOICE=1"
 if not defined RAYBANCLAUDE_NO_BROWSER set "RAYBANCLAUDE_OPEN_DASHBOARD=1"
