@@ -57,6 +57,7 @@
     <h2>Safety settings</h2>
     <dl>
       <dt>Listening on</dt><dd><code id="listening">…</code></dd>
+      <dt>Self-check (real connection to the Tailscale address)</dt><dd><span class="hint" id="self-check">…</span></dd>
       <dt>Folders voice work may touch</dt><dd><code id="folders">…</code></dd>
       <dt>“Save that” folder</dt><dd><code id="save-folder">…</code></dd>
       <dt>Live watching</dt><dd><code id="watch-config">…</code></dd>
@@ -83,6 +84,7 @@
     <h2>Help</h2>
     <ul>
       <li><b>No QR code?</b> Tailscale is not running on this PC. Start it and sign in – the server notices within seconds and the QR code appears by itself.</li>
+      <li><b>Self-check says FAIL?</b> Something on this PC drops incoming connections before they reach the server. The line says what: usually a firewall program such as Portmaster that needs an exception for <code>bun.exe</code>, or the missing Windows rule (<code>firewall.cmd</code> as administrator).</li>
       <li><b>App says “PC unreachable”?</b> Tailscale must be on (same account) on the iPhone too, and this PC must be awake with <code>start-glasses.cmd</code> running.</li>
       <li><b>“Unauthorized”?</b> Scan the QR code again – the token has to match.</li>
       <li><b>No answer from Claude?</b> Claude Code has to be running via <code>start-glasses.cmd</code>; check <code>/mcp</code> in Claude.</li>

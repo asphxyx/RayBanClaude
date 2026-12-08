@@ -41,6 +41,9 @@ echo.
 
 rem Loud warning if Tailscale is not up yet. The server keeps checking every few seconds and
 rem starts listening on the Tailscale address as soon as it appears - no restart needed.
+rem With Tailscale up it then makes a real connection to this PC's own Tailscale address and
+rem prints SELF-CHECK PASS or SELF-CHECK FAIL (a listening socket is not proof). The server
+rem repeats that check while it runs and shows the result on the dashboard.
 bun channel\preflight.ts
 
 rem Never --dangerously-skip-permissions: anything not listed here is read back on the glasses

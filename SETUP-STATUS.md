@@ -1,7 +1,7 @@
 # Setup status
 
-Last updated 2026-12-07. Nothing here has been tried on real glasses or a real iPhone; that part is
-yours (MY-STEPS.md).
+Last updated 2026-12-07. Nothing here has been tried on real glasses. On the real iPhone, pairing
+worked and connecting did not (see Portmaster below); the rest is yours (MY-STEPS.md).
 
 ## The four abilities
 
@@ -18,7 +18,7 @@ yours (MY-STEPS.md).
   downloaded or run; the installer and its release workflow were removed.
 - **iOS build: green** on the latest app code (run 47912961202, commit 572f487, build 13),
   artifact `RayBanClaude-ipa`. All third-party Actions are pinned to commit SHAs.
-- **Server tests: 80 pass**, typecheck clean, on this PC and on Windows and Linux in CI. The
+- **Server tests: 84 pass**, typecheck clean, on this PC (80 at the last CI run on Windows and Linux). The
   macOS job of that CI run (47912961470) was cancelled by GitHub after 15 minutes because no
   macOS runner picked it up, so the run shows red; no test failed.
 - **Phone actions are off by default** except timer, alarm, cancel timer and save photo
@@ -31,6 +31,21 @@ yours (MY-STEPS.md).
   refused with the instruction to read it back first. Writing outside the allowed folders is
   refused in the hook's own tests.
 - **Server binds only to 127.0.0.1 and the Tailscale address** (`100.x.y.z`), seen in its log.
+- **Why the phone timed out although the server was listening: Portmaster.** Its setting "Force
+  Block Incoming Connections" silently dropped every incoming connection to `bun.exe` on any
+  address except 127.0.0.1 (its log: `dropped: inbound connections blocked`). Ruled out by test:
+  Bun (a Node server failed the same way), the two listeners on one port (a single listener on
+  another port failed too), the Tailscale adapter (the LAN addresses failed too) and Windows
+  Firewall. No code can bind around it, so the fix is a Portmaster exception for `bun.exe` only
+  (Portmaster → Apps → bun → Settings → "Force Block Incoming Connections" off). With that set,
+  a real connection from this PC to its own Tailscale address returned 200 on `/health`.
+- **Self-check: PASS on this PC** (2026-12-07, after the Portmaster exception). `start-glasses.cmd`
+  now connects to the PC's own Tailscale address and prints `SELF-CHECK PASS` or a loud
+  `SELF-CHECK FAIL` that names a running Portmaster; the server repeats the check and shows it on
+  the dashboard (Safety settings, plus the red banner on FAIL). Before the exception the same
+  connection timed out. Limit: a connection from the same PC goes through Portmaster's filter but
+  may not exercise the Windows Firewall rule the way the phone's does; `firewall-status.cmd`
+  covers that side.
 - Tailscale is installed and signed in on the PC (`<your-pc>.<tailnet>.ts.net`).
 - **`firewall.cmd status` works without administrator** (re-checked 2026-12-07 after a fix: it
   now reads the rules through the firewall's COM interface; the cmdlets it used before fail with
@@ -47,8 +62,17 @@ yours (MY-STEPS.md).
   whether to load the development channel), so the real Claude answering the fake phone is step 9
   of MY-STEPS.md. Its parts were tested separately.
 - `firewall.cmd` add and remove: need an administrator window, which this session did not have.
-  Only `status` and the "needs administrator" refusal were run. So the new `bun.exe` rule, and
-  whether it really keeps the "Windows Security" popup away, is unproven.
+  Only `status`, a syntax check and the "needs administrator" refusal were run. "add" was
+  rewritten on 2026-12-07 after it had deleted its own rule and then failed to create the new one
+  ("The handle is invalid" with `-InterfaceAlias`), leaving no rule until a reboot. It now creates
+  the new rules under a temporary name, checks them, and only then removes the old ones and
+  renames; it limits by address instead of by adapter; on any failure it prints which rules exist
+  and what to run. All of that is unproven until you run it, and so is whether the `bun.exe` rule
+  keeps the "Windows Security" popup away. Five duplicate rules of ours exist right now (harmless);
+  the next "add" replaces them with one set.
+- The phone connecting now that Portmaster lets the connection through (only the phone can show it).
+- The self-check dashboard row in a real session: the running session was started before the
+  change. The check itself was run from `preflight.ts` against that session.
 - **The connection fix on a real iPhone (build 13).** The first install paired but could not
   connect: App Transport Security blocked plain http/ws to the `…ts.net` name. The fix follows
   Apple's documentation (exceptions for `ts.net` and `100.64.0.0/10`) and compiles, but only the

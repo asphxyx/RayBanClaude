@@ -38,9 +38,12 @@ import type { WatchConfig } from './lib/config.ts'
 import { writeGrant } from './lib/grants.ts'
 import { findTailscaleBindIp, findTailscaleName, isLocalRequest, phoneWarning } from './lib/network.ts'
 import { addFact, cleanMemoryItems, forgetFact, MEMORY_TOOLS, memoryBlock, memoryKey } from './lib/memory.ts'
-import { ENV_FILE, INBOX_DIR, OUTBOX_DIR, STATE_DIR, TOKEN_FILE } from './lib/paths.ts'
+import { INBOX_DIR, OUTBOX_DIR, STATE_DIR, TOKEN_FILE } from './lib/paths.ts'
+import { configuredPort, PORT_KEY } from './lib/port.ts'
+import { runSelfCheck } from './lib/selfcheck.ts'
+import type { SelfCheck } from './lib/selfcheck.ts'
 import {
-  cleanId, cleanModeName, cleanSource, cleanText, HttpError, isValidId, parsePort, requireImage,
+  cleanId, cleanModeName, cleanSource, cleanText, HttpError, isValidId, requireImage,
 } from './lib/validate.ts'
 import type { ImageExt, Source } from './lib/validate.ts'
 import { buildPhoneAction, disabledExplanation, PHONE_ACTION_TOOL, PhoneActionError, requestedPhoneAction } from './lib/phone-actions.ts'
@@ -50,7 +53,6 @@ import type { PhoneActionName, PhoneActionPayload } from './lib/phone-actions.ts
 const PLATFORM = platform()
 const IS_WINDOWS = PLATFORM === 'win32'
 const ENABLED = '1'
-const PORT_KEY = 'RAYBANCLAUDE_PORT'
 /** Tests set this: listen on this PC only, so no listener opens on the Tailscale interface (and no Windows firewall popup appears). */
 const LOOPBACK_ONLY = process.env.RAYBANCLAUDE_LOOPBACK_ONLY === ENABLED
 const LOOPBACK_ONLY_WARNING = 'Test mode (RAYBANCLAUDE_LOOPBACK_ONLY): listening on this PC only – the phone cannot connect.'
@@ -86,17 +88,6 @@ function preview(text: string): string {
   return text.length > C.MAX_LOG_PREVIEW_CHARS ? `${text.slice(0, C.MAX_LOG_PREVIEW_CHARS)}…` : text
 }
 
-// ── .env (CRLF-tolerant, so files edited on Windows work too) – only the port lives here ──
-function readEnvFile(): Map<string, string> {
-  if (!existsSync(ENV_FILE)) return new Map()
-  const entries = readFileSync(ENV_FILE, 'utf8')
-    .split(RX.LINE_BREAK)
-    .map(line => line.match(RX.ENV_LINE))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map(m => [m[1], m[2].replace(RX.ENV_QUOTES, '')] as const)
-  return new Map(entries)
-}
-
 function writePrivateFile(path: string, content: string): void {
   writeFileSync(path, content, { mode: C.PRIVATE_FILE_MODE })
   // Windows has no POSIX permissions – the user profile is already protected per user there
@@ -108,7 +99,7 @@ function writePrivateFile(path: string, content: string): void {
   }
 }
 
-const PORT = parsePort(process.env[PORT_KEY] ?? readEnvFile().get(PORT_KEY), C.DEFAULT_PORT)
+const PORT = configuredPort()
 
 // ── Token (lives only in the token file, so one command can rotate it) ──────────
 function readTokenFile(): string {
@@ -1069,6 +1060,7 @@ function handleLocalInfo(): Response {
     tailscaleName: net?.name ?? null,
     listening: [...listeners.keys()],
     warning: currentWarning() ?? null,
+    selfCheck: selfCheck.result ?? null,
     allowedFolders: config.allowedFolders,
     saveFolder: config.saveFolder,
     watch: watchWire(config.watch),
@@ -1256,10 +1248,28 @@ function startListener(hostname: string): void {
   }
 }
 
+/**
+ * Self-check of the Tailscale listener: a LISTENING socket is not proof, so the server connects
+ * to its own Tailscale address. `ip` is the address the result belongs to.
+ */
+const selfCheck = { result: undefined as SelfCheck | undefined, ip: '', at: 0, running: false }
+
+function tailscaleListenerIp(): string | undefined {
+  return [...listeners.keys()].find(host => host !== C.LOOPBACK_HOST)
+}
+
+/** The Tailscale listener is up but its self-check has not finished yet. */
+function selfCheckPending(): boolean {
+  const ip = tailscaleListenerIp()
+  return !!ip && (selfCheck.ip !== ip || !selfCheck.result)
+}
+
 /** Why the phone cannot connect right now (shown on the dashboard), or undefined when it can. */
 function currentWarning(): string | undefined {
   if (LOOPBACK_ONLY) return LOOPBACK_ONLY_WARNING
-  return phoneWarning(findTailscaleBindIp(), [...listeners.keys()], PORT)
+  const warning = phoneWarning(findTailscaleBindIp(), [...listeners.keys()], PORT)
+  if (warning) return warning
+  return selfCheck.result && !selfCheck.result.ok ? selfCheck.result.line : undefined
 }
 
 const WARNING_RULE = '!'.repeat(C.MAX_LOG_PREVIEW_CHARS)
@@ -1267,16 +1277,36 @@ const WARNING_RULE = '!'.repeat(C.MAX_LOG_PREVIEW_CHARS)
 const reported = { warning: undefined as string | undefined }
 
 function reportWarning(): void {
+  // Not before the self-check has spoken: listening alone does not mean the phone can connect
+  if (selfCheckPending()) return
   const warning = currentWarning()
   if (warning === reported.warning) return
   reported.warning = warning
   if (!warning) {
-    log(`✅ The phone can connect now: listening on ${[...listeners.keys()].join(', ')} (port ${PORT})`)
-    logActivity({ direction: 'out', source: 'server', text: '✅ Tailscale is up – the phone can connect now' })
+    log(`✅ The phone can connect now: listening on ${[...listeners.keys()].join(', ')} (port ${PORT}), self-check passed`)
+    logActivity({ direction: 'out', source: 'server', text: '✅ Tailscale is up and the self-check passed – the phone can connect now' })
     return
   }
   [WARNING_RULE, `⚠️  WARNING: ${warning}`, WARNING_RULE].forEach(log)
   logActivity({ direction: 'out', source: 'server', text: `⚠️ ${warning}` })
+}
+
+/** Connect to the own Tailscale address: on every poll while it fails, now and then once it passes. */
+async function checkTailscaleListener(): Promise<void> {
+  const ip = tailscaleListenerIp()
+  if (!ip) {
+    selfCheck.result = undefined
+    return
+  }
+  const sameIp = selfCheck.ip === ip
+  const fresh = sameIp && !!selfCheck.result?.ok && Date.now() - selfCheck.at < C.SELF_CHECK_RECHECK_MS
+  if (selfCheck.running || fresh) return
+  selfCheck.running = true
+  const result = await runSelfCheck(ip, PORT)
+  const changed = !sameIp || selfCheck.result?.ok !== result.ok
+  Object.assign(selfCheck, { result, ip, at: Date.now(), running: false })
+  if (changed) log(`${result.ok ? '✅' : '❌'} ${result.line}`)
+  reportWarning()
 }
 
 /** Follow Tailscale: start listening when it comes up, stop when it goes away or changes address. */
@@ -1293,6 +1323,7 @@ function syncListeners(): void {
     if (!listeners.has(host)) startListener(host)
   })
   reportWarning()
+  void checkTailscaleListener()
 }
 
 function shutdown(reason: string): void {

@@ -407,10 +407,12 @@ describe('Nothing is kept unless the user says "save that"', () => {
 
 describe('Pairing', () => {
   test('the pairing link points to the Tailscale name – or says clearly that Tailscale is missing', async () => {
-    const local = (await (await fetch(`${BASE}/api/local`)).json()) as { tailscale: string | null; tailscaleName: string | null; listening: string[]; warning: string | null }
+    const local = (await (await fetch(`${BASE}/api/local`)).json()) as { tailscale: string | null; tailscaleName: string | null; listening: string[]; warning: string | null; selfCheck: unknown }
     const res = await fetch(`${BASE}/api/pair-link`)
     // The test server runs loopback-only and has to say so on the dashboard
     expect(local.listening).toEqual(['127.0.0.1'])
+    // No Tailscale listener, so there is nothing to self-check – and no PASS may be claimed
+    expect(local.selfCheck).toBeNull()
     expect(local.warning).toContain('the phone cannot connect')
     if (!local.tailscale) {
       expect(res.status).toBe(HTTP_SERVICE_UNAVAILABLE)

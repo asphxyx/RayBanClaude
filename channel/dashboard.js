@@ -56,7 +56,7 @@ function syncPairing() {
   renderPairing()
 }
 
-/** Loud banner while the phone cannot reach this PC (Tailscale down, or its port could not be opened). */
+/** Loud banner while the phone cannot reach this PC (Tailscale down, port not opened, or the self-check failed). */
 function renderWarning(local) {
   const banner = $('warning')
   banner.hidden = !local.warning
@@ -75,7 +75,14 @@ function renderBadges(status) {
   badge('badge-watch', status.watching ? 'warn' : 'ok', status.watching ? 'Watching ON' : 'Watching off')
 }
 
+/** PASS or FAIL of the server's connection to its own Tailscale address – listening alone is not proof. */
+function renderSelfCheck(check) {
+  if (!check) return setStatus($('self-check'), 'Not run yet – no Tailscale listener to connect to.')
+  setStatus($('self-check'), check.line, check.ok ? 'ok' : 'bad')
+}
+
 function renderSafety(local) {
+  renderSelfCheck(local.selfCheck)
   $('listening').textContent = local.listening.join(', ') + ' (port ' + local.port + ')'
   $('folders').textContent = local.allowedFolders.join(' ; ')
   $('save-folder').textContent = local.saveFolder

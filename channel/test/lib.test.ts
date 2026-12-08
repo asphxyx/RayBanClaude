@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
-  GRANT_TTL_MS, MAX_MEMORY_ITEM_CHARS, MAX_MEMORY_ITEMS, WATCH_INTERVAL_SECONDS, WATCH_MIN_CHANGE_PERCENT, WATCH_TIMEOUT_MINUTES,
+  GRANT_TTL_MS, LOOPBACK_HOST, MAX_MEMORY_ITEM_CHARS, MAX_MEMORY_ITEMS, WATCH_INTERVAL_SECONDS, WATCH_MIN_CHANGE_PERCENT, WATCH_TIMEOUT_MINUTES,
 } from '../lib/constants.ts'
 import { isAllowedPath, loadConfig } from '../lib/config.ts'
 import { consumeGrant, writeGrant } from '../lib/grants.ts'
@@ -16,6 +16,7 @@ import { addFact, cleanMemoryItems, forgetFact, memoryBlock } from '../lib/memor
 import { findTailscaleBindIp, findTailscaleIp, NO_TAILSCALE_WARNING, phoneWarning } from '../lib/network.ts'
 import { REPO_ROOT } from '../lib/paths.ts'
 import { DEFAULT_PHONE_ACTIONS, disabledExplanation, PHONE_ACTIONS } from '../lib/phone-actions.ts'
+import { probeHealth, selfCheckResult } from '../lib/selfcheck.ts'
 import type { LanIp } from '../lib/network.ts'
 
 const lan = (address: string, iface: string): LanIp => ({ address, iface, rank: 0 })
@@ -56,6 +57,41 @@ describe('Warning while the phone cannot connect', () => {
 
   test('listening on the Tailscale address: no warning', () => {
     expect(phoneWarning(TAILSCALE_IP, ['127.0.0.1', TAILSCALE_IP], PORT)).toBeUndefined()
+  })
+})
+
+describe('Self-check (a LISTENING socket is not proof)', () => {
+  const TAILSCALE_IP = '100.88.1.2'
+  const PORT = 18790
+  const PORTMASTER = { service: 'PortmasterCore', name: 'Portmaster', fix: 'switch off the block for bun' }
+
+  test('a server that answers /health passes; a closed port fails', async () => {
+    const server = Bun.serve({ hostname: LOOPBACK_HOST, port: 0, fetch: () => Response.json({ status: 'ok' }) })
+    const port = server.port ?? 0
+    expect(await probeHealth(LOOPBACK_HOST, port)).toBe(true)
+    await server.stop(true)
+    expect(await probeHealth(LOOPBACK_HOST, port)).toBe(false)
+  })
+
+  test('something else answering on the port does not pass', async () => {
+    const server = Bun.serve({ hostname: LOOPBACK_HOST, port: 0, fetch: () => new Response('hello') })
+    expect(await probeHealth(LOOPBACK_HOST, server.port ?? 0)).toBe(false)
+    await server.stop(true)
+  })
+
+  test('PASS and FAIL lines name the address and are unmistakable', () => {
+    expect(selfCheckResult(true, TAILSCALE_IP, PORT).line).toStartWith(`SELF-CHECK PASS`)
+    const failed = selfCheckResult(false, TAILSCALE_IP, PORT)
+    expect(failed.ok).toBe(false)
+    expect(failed.line).toStartWith('SELF-CHECK FAIL')
+    expect(failed.line).toContain(`${TAILSCALE_IP}:${PORT}`)
+    expect(failed.line).toContain('firewall-status.cmd')
+  })
+
+  test('a running firewall program that blocks inbound connections is named with its fix', () => {
+    const failed = selfCheckResult(false, TAILSCALE_IP, PORT, [PORTMASTER])
+    expect(failed.line).toContain('Portmaster is running')
+    expect(failed.line).toContain(PORTMASTER.fix)
   })
 })
 

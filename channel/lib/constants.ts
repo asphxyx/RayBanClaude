@@ -25,6 +25,10 @@ export const TAILSCALE_CLI_TIMEOUT_MS = 4000
 export const TAILSCALE_NAME_TTL_MS = 60_000
 /** A missing name is asked for again soon – Tailscale may just have come up */
 export const TAILSCALE_NAME_MISS_TTL_MS = 5000
+/** Self-check: one real connection to the own Tailscale address. A firewall drop shows as a timeout. */
+export const SELF_CHECK_TIMEOUT_MS = 3000
+/** A passing self-check is repeated this often; a failing one on every Tailscale poll. */
+export const SELF_CHECK_RECHECK_MS = 60_000
 
 // ── Limits ─────────────────────────────────────────────────────────────
 export const MAX_TEXT_CHARS = 8000            // user message
